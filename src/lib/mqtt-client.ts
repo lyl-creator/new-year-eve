@@ -3,8 +3,14 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
 
-export function encodeRemainingLength(length) {
-  const bytes = [];
+export type MqttPacket =
+  | { type: 'CONNACK'; returnCode: number }
+  | { type: 'PUBLISH'; topic: string; payload: string }
+  | { type: 'SUBACK' }
+  | { type: 'PINGRESP' };
+
+export function encodeRemainingLength(length: number): number[] {
+  const bytes: number[] = [];
   let x = length;
   do {
     let encodedByte = x % 128;
@@ -15,7 +21,7 @@ export function encodeRemainingLength(length) {
   return bytes;
 }
 
-export function decodeRemainingLength(bytes, offset) {
+export function decodeRemainingLength(bytes: Uint8Array, offset: number): { length: number; nextOffset: number } | null {
   let multiplier = 1;
   let value = 0;
   let idx = offset;
@@ -32,7 +38,7 @@ export function decodeRemainingLength(bytes, offset) {
   return { length: value, nextOffset: idx };
 }
 
-export function encodeMqttString(str) {
+export function encodeMqttString(str: string): Uint8Array {
   const utf8 = encoder.encode(str);
   const out = new Uint8Array(2 + utf8.length);
   out[0] = (utf8.length >> 8) & 0xff;
@@ -41,7 +47,7 @@ export function encodeMqttString(str) {
   return out;
 }
 
-export function buildPacket(fixedHeaderByte, payloadChunks) {
+export function buildPacket(fixedHeaderByte: number, payloadChunks: Uint8Array[]): Uint8Array {
   let bodyLen = 0;
   for (const chunk of payloadChunks) bodyLen += chunk.length;
   const remLen = encodeRemainingLength(bodyLen);
@@ -56,11 +62,11 @@ export function buildPacket(fixedHeaderByte, payloadChunks) {
   return packet;
 }
 
-export function buildConnectPacket(clientId, keepAliveSec = 45) {
+export function buildConnectPacket(clientId: string, keepAliveSec = 45): Uint8Array {
   const protoName = encodeMqttString('MQTT');
   const flagsAndKeepAlive = new Uint8Array([
-    0x04, // Protocol level 4 (MQTT 3.1.1)
-    0x02, // Clean Session
+    0x04,
+    0x02,
     (keepAliveSec >> 8) & 0xff,
     keepAliveSec & 0xff,
   ]);
@@ -68,21 +74,21 @@ export function buildConnectPacket(clientId, keepAliveSec = 45) {
   return buildPacket(0x10, [protoName, flagsAndKeepAlive, clientBytes]);
 }
 
-export function buildSubscribePacket(topic, packetId = 1) {
+export function buildSubscribePacket(topic: string, packetId = 1): Uint8Array {
   const idBytes = new Uint8Array([(packetId >> 8) & 0xff, packetId & 0xff]);
   const topicBytes = encodeMqttString(topic);
   const qos = new Uint8Array([0x00]);
   return buildPacket(0x82, [idBytes, topicBytes, qos]);
 }
 
-export function buildPublishPacket(topic, payloadStr) {
+export function buildPublishPacket(topic: string, payloadStr: string): Uint8Array {
   const topicBytes = encodeMqttString(topic);
   const payloadBytes = encoder.encode(payloadStr);
   return buildPacket(0x30, [topicBytes, payloadBytes]);
 }
 
-export function parseIncomingPackets(bytes) {
-  const packets = [];
+export function parseIncomingPackets(bytes: Uint8Array): { packets: MqttPacket[]; consumed: number } {
+  const packets: MqttPacket[] = [];
   let offset = 0;
   while (offset < bytes.length) {
     const header = bytes[offset];
@@ -93,11 +99,9 @@ export function parseIncomingPackets(bytes) {
     if (end > bytes.length) break;
 
     if (type === 2) {
-      // CONNACK
       const returnCode = rem.length >= 2 ? bytes[rem.nextOffset + 1] : 0;
       packets.push({ type: 'CONNACK', returnCode });
     } else if (type === 3) {
-      // PUBLISH
       const qos = (header >> 1) & 0x03;
       let p = rem.nextOffset;
       if (p + 2 <= end) {
@@ -106,7 +110,7 @@ export function parseIncomingPackets(bytes) {
         if (p + topicLen <= end) {
           const topic = decoder.decode(bytes.subarray(p, p + topicLen));
           p += topicLen;
-          if (qos > 0) p += 2; // Skip 2-byte Packet Identifier for QoS 1/2
+          if (qos > 0) p += 2;
           const payload = p <= end ? decoder.decode(bytes.subarray(p, end)) : '';
           packets.push({ type: 'PUBLISH', topic, payload });
         }
@@ -122,25 +126,42 @@ export function parseIncomingPackets(bytes) {
   return { packets, consumed: offset };
 }
 
-export class LiteMqttClient {
-  constructor(url, { clientId, keepAliveSec = 45, onConnect, onMessage, onClose, onError } = {}) {
-    this.url = url;
-    this.clientId = clientId || `nye_${Math.random().toString(36).slice(2, 10)}`;
-    this.keepAliveSec = keepAliveSec;
-    this.onConnect = onConnect || (() => {});
-    this.onMessage = onMessage || (() => {});
-    this.onClose = onClose || (() => {});
-    this.onError = onError || (() => {});
+export interface LiteMqttOptions {
+  clientId?: string;
+  keepAliveSec?: number;
+  onConnect?: () => void;
+  onMessage?: (topic: string, payload: string) => void;
+  onClose?: (wasConnected?: boolean) => void;
+  onError?: (err: unknown) => void;
+}
 
-    this.ws = null;
-    this.connected = false;
-    this.closedByUser = false;
-    this.pingTimer = null;
-    this.packetId = 1;
-    this.pendingBuffer = new Uint8Array(0);
+export class LiteMqttClient {
+  private url: string;
+  private clientId: string;
+  private keepAliveSec: number;
+  private onConnect: () => void;
+  private onMessage: (topic: string, payload: string) => void;
+  private onClose: (wasConnected?: boolean) => void;
+  private onError: (err: unknown) => void;
+
+  private ws: WebSocket | null = null;
+  public connected = false;
+  private closedByUser = false;
+  private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private packetId = 1;
+  private pendingBuffer = new Uint8Array(0);
+
+  constructor(url: string, opts: LiteMqttOptions = {}) {
+    this.url = url;
+    this.clientId = opts.clientId || `nye_${Math.random().toString(36).slice(2, 10)}`;
+    this.keepAliveSec = opts.keepAliveSec || 45;
+    this.onConnect = opts.onConnect || (() => {});
+    this.onMessage = opts.onMessage || (() => {});
+    this.onClose = opts.onClose || (() => {});
+    this.onError = opts.onError || (() => {});
   }
 
-  connect() {
+  connect(): void {
     if (this.ws) this.disconnect();
     this.closedByUser = false;
     this.pendingBuffer = new Uint8Array(0);
@@ -150,7 +171,7 @@ export class LiteMqttClient {
       this.ws.binaryType = 'arraybuffer';
     } catch (err) {
       this.onError(err);
-      this.onClose();
+      this.onClose(false);
       return;
     }
 
@@ -166,7 +187,7 @@ export class LiteMqttClient {
       merged.set(this.pendingBuffer, 0);
       merged.set(incoming, this.pendingBuffer.length);
 
-      let parsed;
+      let parsed: { packets: MqttPacket[]; consumed: number };
       try {
         parsed = parseIncomingPackets(merged);
       } catch (err) {
@@ -205,7 +226,7 @@ export class LiteMqttClient {
     };
   }
 
-  subscribe(topic) {
+  subscribe(topic: string): boolean {
     if (!this.ws || !this.connected || this.ws.readyState !== WebSocket.OPEN) return false;
     const id = this.packetId;
     this.packetId = this.packetId >= 65530 ? 1 : this.packetId + 1;
@@ -213,13 +234,13 @@ export class LiteMqttClient {
     return true;
   }
 
-  publish(topic, payloadStr) {
+  publish(topic: string, payloadStr: string): boolean {
     if (!this.ws || !this.connected || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(buildPublishPacket(topic, payloadStr));
     return true;
   }
 
-  _startPing() {
+  private _startPing(): void {
     this._stopPing();
     this.pingTimer = setInterval(() => {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -228,14 +249,14 @@ export class LiteMqttClient {
     }, 25000);
   }
 
-  _stopPing() {
+  private _stopPing(): void {
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
   }
 
-  disconnect() {
+  disconnect(): void {
     this.closedByUser = true;
     this._stopPing();
     this.connected = false;
@@ -244,7 +265,7 @@ export class LiteMqttClient {
       this.ws = null;
       try {
         if (socket.readyState === WebSocket.OPEN) {
-          socket.send(new Uint8Array([0xe0, 0x00])); // DISCONNECT
+          socket.send(new Uint8Array([0xe0, 0x00]));
         }
         socket.close();
       } catch {

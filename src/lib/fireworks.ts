@@ -1,7 +1,9 @@
-// 60fps Canvas 2D night sky, Liyue x Lumina Square skyline, shimmering lake reflections,
-// floating sky lanterns, multi-style fireworks, 2027 dot-matrix finale, and pixel character promenade.
+// 60fps Canvas 2D night sky with true destination-out crescent moon, pixel-harmonized skyline,
+// lake reflections, floating lanterns, 7 firework styles (incl. 2027 matrix), and 20x24 chibi promenade.
 
-import { getAvatarById, renderAvatarCanvas, renderChibiSpriteCanvas } from './avatars.js';
+import { getAvatarById, renderAvatarPortraitCanvas, renderChibiSpriteCanvas } from './avatars';
+import type { SoundEngine } from './audio';
+import type { PeerState } from './realtime';
 
 export const FIREWORK_STYLES = [
   { id: 'chrysanthemum', label: '菊花冠' },
@@ -11,7 +13,7 @@ export const FIREWORK_STYLES = [
   { id: 'heart', label: '星心愿景' },
   { id: 'crossette', label: '千星裂空' },
   { id: 'finale', label: '2027礼赞' },
-];
+] as const;
 
 export const COLOR_THEMES = [
   { id: 'signature', label: '角色本命', colors: ['#F4CE85', '#FAF3E3', '#63CBB8'] },
@@ -20,51 +22,24 @@ export const COLOR_THEMES = [
   { id: 'golden', label: '黄金时刻', colors: ['#FFE69C', '#F4B956', '#FAF3E3'] },
   { id: 'sakura', label: '樱霞暖粉', colors: ['#FFAAC6', '#FFD8E6', '#F4CE85'] },
   { id: 'astral', label: '极夜星海', colors: ['#7AC2FF', '#D0EAFF', '#F4CE85'] },
-];
+] as const;
 
-const THEME_MAP = new Map(COLOR_THEMES.map((t) => [t.id, t]));
+const THEME_MAP = new Map<string, readonly string[]>(COLOR_THEMES.map((t) => [t.id, t.colors]));
 
-export function resolveFireworkColors(themeId, avatarId) {
-  if (themeId === 'signature') {
-    return getAvatarById(avatarId).signatureColors;
-  }
-  return (THEME_MAP.get(themeId) || COLOR_THEMES[0]).colors;
+export function resolveFireworkColors(themeId: string, avatarId: string): string[] {
+  if (themeId === 'signature') return [...getAvatarById(avatarId).signatureColors];
+  return [...(THEME_MAP.get(themeId) || COLOR_THEMES[0].colors)];
 }
 
-// Crisp 5x7 dot-matrix glyphs for "2027" sky firework formation
-const GLYPHS_2027 = {
-  '2': [
-    '01110',
-    '10001',
-    '00001',
-    '00110',
-    '01000',
-    '10000',
-    '11111',
-  ],
-  '0': [
-    '01110',
-    '10001',
-    '10011',
-    '10101',
-    '11001',
-    '10001',
-    '01110',
-  ],
-  '7': [
-    '11111',
-    '00001',
-    '00010',
-    '00100',
-    '01000',
-    '01000',
-    '01000',
-  ],
+const GLYPHS_2027: Record<string, string[]> = {
+  '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
+  '0': ['01110', '10001', '10011', '10101', '11001', '10001', '01110'],
+  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
 };
 
-function get2027Points() {
+const POINTS_2027 = (() => {
   const chars = ['2', '0', '2', '7'];
-  const pts = [];
+  const pts: { nx: number; ny: number }[] = [];
   const totalCols = 4 * 5 + 3 * 2;
   chars.forEach((ch, ci) => {
     const glyph = GLYPHS_2027[ch];
@@ -81,73 +56,186 @@ function get2027Points() {
     }
   });
   return pts;
-}
+})();
 
-const POINTS_2027 = get2027Points();
+interface Star {
+  x: number;
+  y: number;
+  r: number;
+  phase: number;
+  speed: number;
+  tint: string;
+}
+interface ShootingStar {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+}
+interface Building {
+  x: number;
+  w: number;
+  h: number;
+  roof: 'flat' | 'pagoda' | 'spire' | 'step';
+  windows: { ox: number; oy: number; color: string; flicker: number }[];
+}
+interface Rocket {
+  sx: number;
+  sy: number;
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  elapsed: number;
+  duration: number;
+  style: string;
+  colors: string[];
+  nickname: string;
+  quiet: boolean;
+  trail: { x: number; y: number }[];
+}
+interface Particle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  drag: number;
+  gravity: number;
+  color: string;
+  size: number;
+  life: number;
+  maxLife: number;
+  willow?: boolean;
+  twinkle?: boolean;
+  split?: boolean;
+  splitColors?: string[];
+  trail: { x: number; y: number }[];
+}
+interface SkyFlash {
+  x: number;
+  y: number;
+  radius: number;
+  color: string;
+  alpha: number;
+}
+interface Lantern {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  phase: number;
+  isWish: boolean;
+  text: string;
+  nickname: string;
+  avatarId: string;
+  alpha: number;
+}
+interface StageCharacter extends PeerState {
+  displayX: number;
+  jumpVel: number;
+  jumpOffset: number;
+  phase: number;
+}
+interface HitBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  character: StageCharacter;
+}
 
 const MAX_ROCKETS = 38;
 const MAX_PARTICLES = 2400;
 
 export class FestivalStage {
-  constructor(canvas, { sound, onCharacterClick } = {}) {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private sound: SoundEngine | null;
+
+  private width = window.innerWidth;
+  private height = window.innerHeight;
+  private dpr = Math.min(window.devicePixelRatio || 1, 2);
+  private horizonY = Math.round(window.innerHeight * 0.72);
+  private dockSafeHeight = 92;
+
+  private moonCanvas: HTMLCanvasElement;
+  private stars: Star[] = [];
+  private shootingStars: ShootingStar[] = [];
+  private skyline: Building[] = [];
+  private rockets: Rocket[] = [];
+  private particles: Particle[] = [];
+  private flashes: SkyFlash[] = [];
+  private lanterns: Lantern[] = [];
+  private characters: StageCharacter[] = [];
+  private bubbles = new Map<string, { text: string; until: number }>();
+  private hitBoxes: HitBox[] = [];
+  private chibiCache = new Map<string, HTMLCanvasElement>();
+  private miniAvatarCache = new Map<string, HTMLCanvasElement>();
+  private ambientCounter = 0;
+
+  private rafId: number | null = null;
+  private lastTime = performance.now();
+  private elapsed = 0;
+  private finaleTimers: ReturnType<typeof setTimeout>[] = [];
+  private onResizeBound: () => void;
+
+  constructor(canvas: HTMLCanvasElement, sound?: SoundEngine) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.sound = sound || null;
-    this.onCharacterClick = onCharacterClick || (() => {});
-
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.horizonY = Math.round(this.height * 0.72);
-    this.dockSafeHeight = 104;
-
-    this.stars = [];
-    this.shootingStars = [];
-    this.skyline = null;
-    this.rockets = [];
-    this.particles = [];
-    this.flashes = [];
-    this.lanterns = [];
-    this.characters = [];
-    this.bubbles = new Map();
-    this.hitBoxes = [];
-    this.chibiCache = new Map();
-    this.miniAvatarCache = new Map();
-    this.ambientCounter = 0;
-
-    this.rafId = null;
-    this.lastTime = performance.now();
-    this.elapsed = 0;
-    this.finaleTimers = [];
+    this.moonCanvas = this._createCrescentMoonCanvas();
 
     this._resize();
     this._seedStars();
     this._seedAmbientLanterns();
     this._buildSkyline();
-    this._bindEvents();
-  }
 
-  _bindEvents() {
-    this._onResize = () => {
+    this.onResizeBound = () => {
       this._resize();
       this._seedStars();
       this._buildSkyline();
     };
-    window.addEventListener('resize', this._onResize);
+    window.addEventListener('resize', this.onResizeBound);
   }
 
-  destroy() {
-    window.removeEventListener('resize', this._onResize);
-    if (this.rafId) cancelAnimationFrame(this.rafId);
+  // Render crescent moon cleanly using destination-out so there is ZERO opaque dark cutout circle
+  private _createCrescentMoonCanvas(): HTMLCanvasElement {
+    const size = 128;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const m = c.getContext('2d')!;
+    const cx = size / 2;
+    const cy = size / 2;
+
+    m.fillStyle = '#F9EBC8';
+    m.beginPath();
+    m.arc(cx, cy, 22, 0, Math.PI * 2);
+    m.fill();
+
+    m.globalCompositeOperation = 'destination-out';
+    m.beginPath();
+    m.arc(cx + 8, cy - 6, 19, 0, Math.PI * 2);
+    m.fill();
+    m.globalCompositeOperation = 'source-over';
+    return c;
+  }
+
+  destroy(): void {
+    window.removeEventListener('resize', this.onResizeBound);
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     for (const id of this.finaleTimers) clearTimeout(id);
     this.finaleTimers = [];
   }
 
-  setDockSafeHeight(px) {
+  setDockSafeHeight(px: number): void {
     this.dockSafeHeight = Math.max(20, Math.min(200, Math.round(px)));
   }
 
-  _resize() {
+  private _resize(): void {
     this.width = window.innerWidth;
     this.height = window.innerHeight;
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -156,109 +244,109 @@ export class FestivalStage {
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
     this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.horizonY = Math.round(this.height * 0.71);
+    this.horizonY = Math.round(this.height * 0.72);
   }
 
-  _seedStars() {
+  private _seedStars(): void {
     const count = Math.min(180, Math.max(90, Math.round(this.width / 8)));
     this.stars = [];
     for (let i = 0; i < count; i++) {
       this.stars.push({
         x: Math.random() * this.width,
         y: Math.random() * (this.horizonY * 0.88),
-        r: 0.6 + Math.random() * 1.45,
+        r: 0.6 + Math.random() * 1.4,
         phase: Math.random() * Math.PI * 2,
-        speed: 0.8 + Math.random() * 1.8,
+        speed: 0.75 + Math.random() * 1.6,
         tint: Math.random() > 0.72 ? '#FFE7B5' : Math.random() > 0.5 ? '#CFE5FF' : '#FAF5E8',
       });
     }
   }
 
-  _seedAmbientLanterns() {
+  private _seedAmbientLanterns(): void {
     this.lanterns = [];
-    const count = Math.min(16, Math.max(8, Math.round(this.width / 115)));
+    const count = Math.min(14, Math.max(7, Math.round(this.width / 130)));
     for (let i = 0; i < count; i++) {
       this.lanterns.push({
         x: Math.random() * this.width,
-        y: 60 + Math.random() * (this.horizonY - 90),
-        vx: -4 + Math.random() * 8,
-        vy: -7 - Math.random() * 9,
-        size: 6 + Math.random() * 6,
+        y: 80 + Math.random() * (this.horizonY - 110),
+        vx: -3.5 + Math.random() * 7,
+        vy: -6 - Math.random() * 8,
+        size: 5 + Math.random() * 5.5,
         phase: Math.random() * Math.PI * 2,
         isWish: false,
         text: '',
         nickname: '',
         avatarId: '',
-        alpha: 0.55 + Math.random() * 0.35,
+        alpha: 0.45 + Math.random() * 0.35,
       });
     }
   }
 
-  _buildSkyline() {
+  private _buildSkyline(): void {
     const w = this.width;
-    const buildings = [];
-    let x = -10;
-    while (x < w + 20) {
-      const bw = 28 + Math.random() * 54;
+    const buildings: Building[] = [];
+    let x = -8;
+    while (x < w + 24) {
+      const bw = Math.round((28 + Math.random() * 48) / 4) * 4;
       const ratio = x / Math.max(1, w);
-      let bh = 24 + Math.random() * 52;
-      let roof = 'flat';
+      let bh = 24 + Math.random() * 48;
+      let roof: Building['roof'] = 'flat';
 
-      // Left side: graceful Liyue-inspired pavilion silhouettes
       if (ratio < 0.28) {
-        bh = 34 + Math.random() * 64;
-        if (Math.random() > 0.35) roof = 'pagoda';
-      } else if (ratio > 0.28 && ratio < 0.44) {
-        // Gentle central hillside bridge dip + distant clocktower spire
-        bh = 18 + Math.random() * 28;
-        if (Math.abs(ratio - 0.36) < 0.03) {
-          bh = 112;
+        bh = 36 + Math.random() * 58;
+        if (Math.random() > 0.32) roof = 'pagoda';
+      } else if (ratio > 0.28 && ratio < 0.46) {
+        bh = 18 + Math.random() * 24;
+        if (Math.abs(ratio - 0.36) < 0.032) {
+          bh = 104;
           roof = 'spire';
         }
       } else if (ratio > 0.68) {
-        // Right side: modern Lumina Square skyline
-        bh = 40 + Math.random() * 92;
-        roof = Math.random() > 0.65 ? 'step' : 'flat';
+        bh = 38 + Math.random() * 84;
+        roof = Math.random() > 0.62 ? 'step' : 'flat';
       }
+      bh = Math.round(bh / 4) * 4;
 
-      const windows = [];
-      const cols = Math.max(2, Math.floor((bw - 10) / 9));
-      const rows = Math.max(1, Math.floor((bh - 14) / 11));
+      const windows: Building['windows'] = [];
+      const cols = Math.max(2, Math.floor((bw - 10) / 10));
+      const rows = Math.max(1, Math.floor((bh - 14) / 12));
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
-          if (Math.random() > 0.56) {
+          if (Math.random() > 0.6) {
             windows.push({
-              ox: 6 + c * 9,
-              oy: 10 + r * 11,
-              color: Math.random() > 0.28 ? 'rgba(255, 224, 152, 0.72)' : 'rgba(239, 150, 69, 0.58)',
+              ox: 6 + c * 10,
+              oy: 10 + r * 12,
+              color: Math.random() > 0.25 ? 'rgba(255, 224, 152, 0.66)' : 'rgba(232, 152, 74, 0.5)',
               flicker: Math.random() * Math.PI * 2,
             });
           }
         }
       }
-
       buildings.push({ x, w: bw, h: bh, roof, windows });
-      x += bw - 2 + Math.random() * 6;
+      x += bw - 2 + Math.floor(Math.random() * 6);
     }
     this.skyline = buildings;
   }
 
-  _getChibi(avatarId) {
-    if (!this.chibiCache.has(avatarId)) {
-      this.chibiCache.set(avatarId, renderChibiSpriteCanvas(avatarId, 3));
+  private _getChibi(avatarId: string): HTMLCanvasElement {
+    let cached = this.chibiCache.get(avatarId);
+    if (!cached) {
+      cached = renderChibiSpriteCanvas(avatarId, 3); // 60x72 crisp full-body pixel doll
+      this.chibiCache.set(avatarId, cached);
     }
-    return this.chibiCache.get(avatarId);
+    return cached;
   }
 
-  _getMiniAvatar(avatarId) {
-    if (!this.miniAvatarCache.has(avatarId)) {
-      this.miniAvatarCache.set(avatarId, renderAvatarCanvas(avatarId, 1));
+  private _getMiniAvatar(avatarId: string): HTMLCanvasElement {
+    let cached = this.miniAvatarCache.get(avatarId);
+    if (!cached) {
+      cached = renderAvatarPortraitCanvas(avatarId, 1);
+      this.miniAvatarCache.set(avatarId, cached);
     }
-    return this.miniAvatarCache.get(avatarId);
+    return cached;
   }
 
-  setCharacters(list) {
-    // Smoothly preserve jump animation & displayX for existing characters
+  setCharacters(list: PeerState[]): void {
     const existingMap = new Map(this.characters.map((c) => [c.id, c]));
     this.characters = list.map((item) => {
       const prev = existingMap.get(item.id);
@@ -272,7 +360,7 @@ export class FestivalStage {
     });
   }
 
-  showBubble(characterId, text, durationMs = 5200) {
+  showBubble(characterId: string, text: string, durationMs = 5200): void {
     if (!text) return;
     this.bubbles.set(characterId, {
       text: String(text).slice(0, 40),
@@ -282,12 +370,16 @@ export class FestivalStage {
     if (target) target.jumpVel = -125;
   }
 
-  bounceCharacter(characterId) {
+  bounceCharacter(characterId: string): void {
     const target = this.characters.find((c) => c.id === characterId);
     if (target) target.jumpVel = -140;
   }
 
-  getCharacterAt(px, py) {
+  getHorizonY(): number {
+    return this.horizonY;
+  }
+
+  getCharacterAt(px: number, py: number): PeerState | null {
     for (let i = this.hitBoxes.length - 1; i >= 0; i--) {
       const box = this.hitBoxes[i];
       if (px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) {
@@ -297,65 +389,61 @@ export class FestivalStage {
     return null;
   }
 
-  spawnShootingStar() {
-    const startX = Math.random() * this.width * 0.65;
-    const startY = 20 + Math.random() * (this.horizonY * 0.35);
+  spawnShootingStar(): void {
     this.shootingStars.push({
-      x: startX,
-      y: startY,
+      x: Math.random() * this.width * 0.65,
+      y: 28 + Math.random() * (this.horizonY * 0.34),
       vx: 360 + Math.random() * 180,
       vy: 140 + Math.random() * 90,
       life: 0,
-      maxLife: 0.75 + Math.random() * 0.4,
+      maxLife: 0.72 + Math.random() * 0.4,
     });
   }
 
-  launchWishLantern({ avatarId, nickname, text }) {
-    const startX = this.width * (0.18 + Math.random() * 0.64);
+  launchWishLantern(opts: { avatarId: string; nickname: string; text: string }): void {
     this.lanterns.push({
-      x: startX,
-      y: this.horizonY + 12,
-      vx: -6 + Math.random() * 12,
-      vy: -22 - Math.random() * 8,
-      size: 16,
+      x: this.width * (0.18 + Math.random() * 0.64),
+      y: this.horizonY + 10,
+      vx: -5 + Math.random() * 10,
+      vy: -22 - Math.random() * 7,
+      size: 15,
       phase: Math.random() * Math.PI * 2,
       isWish: true,
-      text: String(text || '').slice(0, 26),
-      nickname: String(nickname || '').slice(0, 12),
-      avatarId: avatarId || 'paimon',
+      text: String(opts.text || '').slice(0, 26),
+      nickname: String(opts.nickname || '').slice(0, 12),
+      avatarId: opts.avatarId || 'paimon',
       alpha: 1,
     });
-    if (this.lanterns.length > 34) {
+    if (this.lanterns.length > 32) {
       const ambIdx = this.lanterns.findIndex((l) => !l.isWish);
       if (ambIdx >= 0) this.lanterns.splice(ambIdx, 1);
       else this.lanterns.shift();
     }
     this.spawnShootingStar();
-    if (this.sound) this.sound.playLanternChime();
+    this.sound?.playLanternChime();
   }
 
-  launchFirework({
-    targetXNorm,
-    targetYNorm,
-    style = 'chrysanthemum',
-    colors,
-    nickname = '',
-    avatarId = 'aether',
-    characterId = '',
-    playAudio = true,
-    quiet = false,
-  }) {
+  launchFirework(opts: {
+    targetXNorm: number;
+    targetYNorm: number;
+    style?: string;
+    colors?: string[];
+    nickname?: string;
+    avatarId?: string;
+    characterId?: string;
+    playAudio?: boolean;
+    quiet?: boolean;
+  }): void {
     if (this.rockets.length >= MAX_ROCKETS) return;
-    const tx = Math.max(48, Math.min(this.width - 48, targetXNorm * this.width));
-    const ty = Math.max(58, Math.min(this.horizonY - 56, targetYNorm * this.height));
+    const tx = Math.max(48, Math.min(this.width - 48, opts.targetXNorm * this.width));
+    const ty = Math.max(66, Math.min(this.horizonY - 56, opts.targetYNorm * this.height));
 
-    // Launch from the character's position if present, otherwise nearby waterfront
-    const actor = characterId ? this.characters.find((c) => c.id === characterId) : null;
+    const actor = opts.characterId ? this.characters.find((c) => c.id === opts.characterId) : null;
     const sx = actor ? actor.displayX * this.width : tx + (Math.random() - 0.5) * 90;
     const sy = this.horizonY + 6;
-
-    const palette = Array.isArray(colors) && colors.length ? colors : getAvatarById(avatarId).signatureColors;
-    const flightDuration = 0.62 + (1 - ty / this.height) * 0.28 + Math.random() * 0.1;
+    const colors = opts.colors && opts.colors.length ? opts.colors : [...getAvatarById(opts.avatarId).signatureColors];
+    const flightDuration = 0.6 + (1 - ty / this.height) * 0.28 + Math.random() * 0.1;
+    const style = opts.style || 'chrysanthemum';
 
     this.rockets.push({
       sx,
@@ -367,37 +455,39 @@ export class FestivalStage {
       elapsed: 0,
       duration: flightDuration,
       style,
-      colors: palette,
-      nickname,
-      avatarId,
-      quiet,
+      colors,
+      nickname: opts.nickname || '',
+      quiet: Boolean(opts.quiet),
       trail: [],
     });
 
     if (actor) actor.jumpVel = -115;
-    if (playAudio && !quiet && this.sound) this.sound.playLaunch();
+    if (opts.playAudio !== false && !opts.quiet) {
+      const pan = (sx / Math.max(1, this.width)) * 1.6 - 0.8;
+      this.sound?.playLaunch(pan, style);
+    }
   }
 
-  triggerMidnightFinale() {
+  triggerMidnightFinale(): void {
     for (const id of this.finaleTimers) clearTimeout(id);
     this.finaleTimers = [];
 
     const waves = [
       { delay: 0, x: 0.22, y: 0.26, style: 'peony', colors: ['#F4CE85', '#E24E42', '#FFF0C2'] },
       { delay: 180, x: 0.78, y: 0.25, style: 'peony', colors: ['#63CBB8', '#A9F2E4', '#F4CE85'] },
-      { delay: 420, x: 0.5, y: 0.22, style: 'finale', colors: ['#FFE69C', '#F4B956', '#FAF3E3'] },
+      { delay: 420, x: 0.5, y: 0.23, style: 'finale', colors: ['#FFE69C', '#F4B956', '#FAF3E3'] },
       { delay: 1050, x: 0.34, y: 0.3, style: 'willow', colors: ['#FFE69C', '#EF9645', '#FAF3E3'] },
       { delay: 1220, x: 0.66, y: 0.3, style: 'willow', colors: ['#FFAAC6', '#F4CE85', '#FAF3E3'] },
       { delay: 1750, x: 0.16, y: 0.22, style: 'saturn', colors: ['#7AC2FF', '#F4CE85', '#FAF3E3'] },
       { delay: 1920, x: 0.84, y: 0.22, style: 'saturn', colors: ['#F4CE85', '#E24E42', '#FFF0C2'] },
-      { delay: 2500, x: 0.5, y: 0.24, style: 'crossette', colors: ['#FFE69C', '#63CBB8', '#E24E42'] },
-      { delay: 3200, x: 0.26, y: 0.19, style: 'heart', colors: ['#FFAAC6', '#FFE69C', '#FFFFFF'] },
-      { delay: 3450, x: 0.74, y: 0.19, style: 'heart', colors: ['#FF9C8A', '#FFE69C', '#FFFFFF'] },
-      { delay: 4300, x: 0.5, y: 0.23, style: 'finale', colors: ['#FFE69C', '#F4CE85', '#FFFFFF'] },
+      { delay: 2500, x: 0.5, y: 0.25, style: 'crossette', colors: ['#FFE69C', '#63CBB8', '#E24E42'] },
+      { delay: 3200, x: 0.26, y: 0.2, style: 'heart', colors: ['#FFAAC6', '#FFE69C', '#FFFFFF'] },
+      { delay: 3450, x: 0.74, y: 0.2, style: 'heart', colors: ['#FF9C8A', '#FFE69C', '#FFFFFF'] },
+      { delay: 4300, x: 0.5, y: 0.24, style: 'finale', colors: ['#FFE69C', '#F4CE85', '#FFFFFF'] },
       { delay: 4950, x: 0.18, y: 0.28, style: 'chrysanthemum', colors: ['#F4CE85', '#E24E42', '#FAF3E3'] },
       { delay: 5150, x: 0.82, y: 0.28, style: 'chrysanthemum', colors: ['#63CBB8', '#F4CE85', '#FAF3E3'] },
-      { delay: 5600, x: 0.4, y: 0.21, style: 'willow', colors: ['#FFE69C', '#F4B956', '#FFFFFF'] },
-      { delay: 5850, x: 0.6, y: 0.21, style: 'willow', colors: ['#FFE69C', '#F4B956', '#FFFFFF'] },
+      { delay: 5600, x: 0.4, y: 0.22, style: 'willow', colors: ['#FFE69C', '#F4B956', '#FFFFFF'] },
+      { delay: 5850, x: 0.6, y: 0.22, style: 'willow', colors: ['#FFE69C', '#F4B956', '#FFFFFF'] },
     ];
 
     waves.forEach((w) => {
@@ -415,17 +505,15 @@ export class FestivalStage {
     });
 
     for (let i = 0; i < 4; i++) {
-      const tid = setTimeout(() => this.spawnShootingStar(), i * 950);
-      this.finaleTimers.push(tid);
+      this.finaleTimers.push(setTimeout(() => this.spawnShootingStar(), i * 950));
     }
   }
 
-  _addParticle(p) {
-    if (this.particles.length >= MAX_PARTICLES) return;
-    this.particles.push(p);
+  private _addParticle(p: Particle): void {
+    if (this.particles.length < MAX_PARTICLES) this.particles.push(p);
   }
 
-  _explodeRocket(rocket) {
+  private _explodeRocket(rocket: Rocket): void {
     const { tx: x, ty: y, style, colors, quiet } = rocket;
     const primary = colors[0] || '#F4CE85';
     const secondary = colors[1] || '#FAF3E3';
@@ -438,13 +526,12 @@ export class FestivalStage {
       color: primary,
       alpha: quiet ? 0.14 : 0.28,
     });
-
-    if (!quiet && this.sound) {
-      this.sound.playBurst(style, style === 'finale' ? 1 : 0.85);
+    if (!quiet) {
+      const pan = (x / Math.max(1, this.width)) * 1.6 - 0.8;
+      this.sound?.playBurst(style, style === 'finale' ? 1 : 0.85, pan);
     }
 
     if (style === 'finale') {
-      // Dot-matrix glowing 2027 formation + golden ring halo
       const spanX = Math.min(200, this.width * 0.22);
       const spanY = Math.min(54, this.height * 0.085);
       POINTS_2027.forEach((pt) => {
@@ -463,7 +550,6 @@ export class FestivalStage {
           trail: [],
         });
       });
-      // Outer golden crown burst
       for (let i = 0; i < 64; i++) {
         const ang = (Math.PI * 2 * i) / 64 + Math.random() * 0.05;
         const spd = 135 + Math.random() * 55;
@@ -486,8 +572,7 @@ export class FestivalStage {
     }
 
     if (style === 'willow') {
-      const count = 95;
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < 95; i++) {
         const ang = Math.random() * Math.PI * 2;
         const spd = 45 + Math.random() * 150;
         this._addParticle({
@@ -509,7 +594,6 @@ export class FestivalStage {
     }
 
     if (style === 'saturn') {
-      // Inner spherical core
       for (let i = 0; i < 52; i++) {
         const ang = Math.random() * Math.PI * 2;
         const spd = 30 + Math.random() * 75;
@@ -527,19 +611,16 @@ export class FestivalStage {
           trail: [],
         });
       }
-      // Tilted ring 1
       const tilt = -0.36;
       for (let i = 0; i < 60; i++) {
         const t = (Math.PI * 2 * i) / 60;
         const rx = Math.cos(t) * 168;
         const ry = Math.sin(t) * 44;
-        const vx = rx * Math.cos(tilt) - ry * Math.sin(tilt);
-        const vy = rx * Math.sin(tilt) + ry * Math.cos(tilt);
         this._addParticle({
           x,
           y,
-          vx,
-          vy,
+          vx: rx * Math.cos(tilt) - ry * Math.sin(tilt),
+          vy: rx * Math.sin(tilt) + ry * Math.cos(tilt),
           drag: 0.965,
           gravity: 34,
           color: i % 2 === 0 ? secondary : accent,
@@ -554,17 +635,16 @@ export class FestivalStage {
     }
 
     if (style === 'heart') {
-      const count = 88;
-      for (let i = 0; i < count; i++) {
-        const t = (Math.PI * 2 * i) / count;
+      for (let i = 0; i < 88; i++) {
+        const t = (Math.PI * 2 * i) / 88;
         const hx = 16 * Math.pow(Math.sin(t), 3);
         const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
-        const scale = 8.4 + Math.random() * 1.4;
+        const sc = 8.4 + Math.random() * 1.4;
         this._addParticle({
           x,
           y,
-          vx: hx * scale,
-          vy: hy * scale,
+          vx: hx * sc,
+          vy: hy * sc,
           drag: 0.958,
           gravity: 32,
           color: i % 3 === 0 ? secondary : primary,
@@ -579,9 +659,8 @@ export class FestivalStage {
     }
 
     if (style === 'crossette') {
-      const count = 20;
-      for (let i = 0; i < count; i++) {
-        const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.14;
+      for (let i = 0; i < 20; i++) {
+        const ang = (Math.PI * 2 * i) / 20 + (Math.random() - 0.5) * 0.14;
         const spd = 120 + Math.random() * 48;
         this._addParticle({
           x,
@@ -603,8 +682,7 @@ export class FestivalStage {
     }
 
     if (style === 'peony') {
-      const count = 110;
-      for (let i = 0; i < count; i++) {
+      for (let i = 0; i < 110; i++) {
         const ang = Math.random() * Math.PI * 2;
         const layer = i % 3 === 0 ? 0.52 : 1;
         const spd = (80 + Math.random() * 115) * layer;
@@ -626,10 +704,9 @@ export class FestivalStage {
       return;
     }
 
-    // Default: crisp chrysanthemum crown with inner pistil
-    const outer = 92;
-    for (let i = 0; i < outer; i++) {
-      const ang = (Math.PI * 2 * i) / outer + (Math.random() - 0.5) * 0.08;
+    // Chrysanthemum
+    for (let i = 0; i < 92; i++) {
+      const ang = (Math.PI * 2 * i) / 92 + (Math.random() - 0.5) * 0.08;
       const spd = 118 + Math.random() * 68;
       this._addParticle({
         x,
@@ -665,27 +742,21 @@ export class FestivalStage {
     }
   }
 
-  start() {
+  start(): void {
     this.lastTime = performance.now();
-    const tick = (now) => {
-      const rawDt = (now - this.lastTime) / 1000;
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
       this.lastTime = now;
-      const dt = Math.min(0.05, Math.max(0.001, rawDt));
       this.elapsed += dt;
-
       this._update(dt, now);
       this._render(now);
-
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
   }
 
-  _update(dt, now) {
-    // Occasional diagonal shooting star
-    if (Math.random() < dt * 0.14) {
-      this.spawnShootingStar();
-    }
+  private _update(dt: number, now: number): void {
+    if (Math.random() < dt * 0.14) this.spawnShootingStar();
     for (let i = this.shootingStars.length - 1; i >= 0; i--) {
       const s = this.shootingStars[i];
       s.life += dt;
@@ -694,13 +765,11 @@ export class FestivalStage {
       if (s.life >= s.maxLife) this.shootingStars.splice(i, 1);
     }
 
-    // Update sky flashes
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       this.flashes[i].alpha -= dt * 0.72;
       if (this.flashes[i].alpha <= 0) this.flashes.splice(i, 1);
     }
 
-    // Update rockets
     for (let i = this.rockets.length - 1; i >= 0; i--) {
       const r = this.rockets[i];
       r.elapsed += dt;
@@ -710,14 +779,12 @@ export class FestivalStage {
       r.y = r.sy + (r.ty - r.sy) * ease;
       r.trail.push({ x: r.x, y: r.y });
       if (r.trail.length > 10) r.trail.shift();
-
       if (p >= 1) {
         this._explodeRocket(r);
         this.rockets.splice(i, 1);
       }
     }
 
-    // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
@@ -746,11 +813,8 @@ export class FestivalStage {
         this.particles.splice(i, 1);
         continue;
       }
-
       p.trail.push({ x: p.x, y: p.y });
-      const maxTrail = p.willow ? 7 : 4;
-      if (p.trail.length > maxTrail) p.trail.shift();
-
+      if (p.trail.length > (p.willow ? 7 : 4)) p.trail.shift();
       const dragFactor = Math.pow(p.drag, dt * 60);
       p.vx *= dragFactor;
       p.vy *= dragFactor;
@@ -759,16 +823,14 @@ export class FestivalStage {
       p.y += p.vy * dt;
     }
 
-    // Update sky lanterns
     for (let i = this.lanterns.length - 1; i >= 0; i--) {
       const l = this.lanterns[i];
       l.phase += dt * 1.4;
       l.x += (l.vx + Math.sin(l.phase) * 5) * dt;
       l.y += l.vy * dt;
       if (l.y < -60) {
-        if (l.isWish) {
-          this.lanterns.splice(i, 1);
-        } else {
+        if (l.isWish) this.lanterns.splice(i, 1);
+        else {
           l.y = this.horizonY - 4;
           l.x = 30 + Math.random() * (this.width - 60);
         }
@@ -777,7 +839,6 @@ export class FestivalStage {
       if (l.x > this.width + 30) l.x = -20;
     }
 
-    // Update characters smooth walk & joyful bounce
     for (const c of this.characters) {
       c.displayX += (c.x - c.displayX) * Math.min(1, dt * 6.5);
       if (c.jumpOffset < 0 || c.jumpVel !== 0) {
@@ -790,12 +851,10 @@ export class FestivalStage {
       }
     }
 
-    // Expire speech bubbles
     for (const [id, b] of this.bubbles.entries()) {
       if (now >= b.until) this.bubbles.delete(id);
     }
 
-    // Subtle ambient sky background firework every few seconds if sky feels quiet
     this.ambientCounter += dt;
     if (this.ambientCounter > 3.8 && this.rockets.length < 3 && this.particles.length < 480) {
       this.ambientCounter = 0;
@@ -817,30 +876,30 @@ export class FestivalStage {
     }
   }
 
-  _render(now) {
+  private _render(now: number): void {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
     const hy = this.horizonY;
 
-    // 1. Nocturnal ink-navy sky gradient with warm horizon glow
+    // 1. Nocturnal slate-indigo sky gradient (cleaner, less murky than before)
     const sky = ctx.createLinearGradient(0, 0, 0, hy);
-    sky.addColorStop(0, '#050912');
-    sky.addColorStop(0.54, '#0C172B');
-    sky.addColorStop(0.84, '#152542');
-    sky.addColorStop(1, '#26304B');
+    sky.addColorStop(0, '#050811');
+    sky.addColorStop(0.56, '#0B1324');
+    sky.addColorStop(0.86, '#142038');
+    sky.addColorStop(1, '#232B42');
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, hy + 2);
 
-    // Subtle warm festival horizon haze
+    // Subtle warm horizon haze
     const haze = ctx.createRadialGradient(w * 0.5, hy, 20, w * 0.5, hy, Math.max(w * 0.55, 360));
-    haze.addColorStop(0, 'rgba(239, 150, 69, 0.16)');
-    haze.addColorStop(0.45, 'rgba(226, 78, 66, 0.06)');
-    haze.addColorStop(1, 'rgba(21, 37, 66, 0)');
+    haze.addColorStop(0, 'rgba(217, 152, 82, 0.14)');
+    haze.addColorStop(0.5, 'rgba(216, 73, 61, 0.045)');
+    haze.addColorStop(1, 'rgba(20, 32, 56, 0)');
     ctx.fillStyle = haze;
     ctx.fillRect(0, hy * 0.4, w, hy * 0.65);
 
-    // Dynamic firework sky glow flashes
+    // Dynamic sky flashes from bursts
     for (const f of this.flashes) {
       const grad = ctx.createRadialGradient(f.x, f.y, 4, f.x, f.y, f.radius);
       grad.addColorStop(0, this._hexAlpha(f.color, f.alpha));
@@ -851,8 +910,7 @@ export class FestivalStage {
 
     // 2. Twinkling stars
     for (const s of this.stars) {
-      const twinkle = 0.45 + 0.55 * Math.sin(this.elapsed * s.speed + s.phase);
-      ctx.globalAlpha = twinkle;
+      ctx.globalAlpha = 0.4 + 0.6 * Math.sin(this.elapsed * s.speed + s.phase);
       ctx.fillStyle = s.tint;
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
@@ -860,25 +918,17 @@ export class FestivalStage {
     }
     ctx.globalAlpha = 1;
 
-    // Crescent warm moon (upper right calm area; lower on narrow viewports so it clears countdown HUD)
-    const mx = w < 680 ? w * 0.87 : w * 0.84;
-    const my = w < 680 ? Math.max(168, hy * 0.3) : Math.max(82, hy * 0.22);
-    const moonGlow = ctx.createRadialGradient(mx, my, 8, mx, my, 92);
-    moonGlow.addColorStop(0, 'rgba(250, 236, 198, 0.24)');
-    moonGlow.addColorStop(1, 'rgba(250, 236, 198, 0)');
+    // True transparent crescent moon (zero dark cutout artifact!)
+    const mx = w < 680 ? w * 0.85 : w * 0.84;
+    const my = w < 680 ? Math.max(182, hy * 0.34) : Math.max(92, hy * 0.22);
+    const moonGlow = ctx.createRadialGradient(mx, my, 6, mx, my, 88);
+    moonGlow.addColorStop(0, 'rgba(249, 235, 200, 0.2)');
+    moonGlow.addColorStop(1, 'rgba(249, 235, 200, 0)');
     ctx.fillStyle = moonGlow;
     ctx.beginPath();
-    ctx.arc(mx, my, 92, 0, Math.PI * 2);
+    ctx.arc(mx, my, 88, 0, Math.PI * 2);
     ctx.fill();
-
-    ctx.fillStyle = '#FBF0D1';
-    ctx.beginPath();
-    ctx.arc(mx, my, 22, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#091224';
-    ctx.beginPath();
-    ctx.arc(mx + 8, my - 6, 19, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.drawImage(this.moonCanvas, mx - 64, my - 64);
 
     // Shooting stars
     ctx.save();
@@ -888,7 +938,7 @@ export class FestivalStage {
       g.addColorStop(0, `rgba(255, 244, 212, ${t * 0.9})`);
       g.addColorStop(1, 'rgba(255, 244, 212, 0)');
       ctx.strokeStyle = g;
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(s.x, s.y);
       ctx.lineTo(s.x - s.vx * 0.22, s.y - s.vy * 0.22);
@@ -896,72 +946,60 @@ export class FestivalStage {
     }
     ctx.restore();
 
-    // 3. Ambient & Wish Sky Lanterns (behind foreground fireworks for depth)
     this._renderLanterns(ctx);
-
-    // 4. Distant Festive Skyline Silhouette
     this._renderSkyline(ctx, hy);
-
-    // 5. Shimmering Lakeside Water + Mirrored Firework Reflections
     this._renderWaterAndReflections(ctx, w, h, hy);
-
-    // 6. Active Rockets & Additive Firework Particles in Sky
-    this._renderRockets(ctx, 1, 0, 1);
-    this._renderParticles(ctx, 1, 0, 1);
-
-    // 7. Waterfront Stone Promenade + Pixel-Art Characters + Speech Bubbles
+    this._renderRockets(ctx, 1);
+    this._renderParticles(ctx, 1);
     this._renderPromenadeAndCharacters(ctx, w, h, now);
   }
 
-  _renderLanterns(ctx) {
+  private _renderLanterns(ctx: CanvasRenderingContext2D): void {
     for (const l of this.lanterns) {
       const glowR = l.isWish ? l.size * 3.4 : l.size * 2.4;
       const grad = ctx.createRadialGradient(l.x, l.y, 1, l.x, l.y, glowR);
-      grad.addColorStop(0, `rgba(255, 215, 130, ${l.isWish ? 0.5 : 0.25 * l.alpha})`);
-      grad.addColorStop(1, 'rgba(239, 150, 69, 0)');
+      grad.addColorStop(0, `rgba(255, 215, 130, ${l.isWish ? 0.48 : 0.22 * l.alpha})`);
+      grad.addColorStop(1, 'rgba(217, 152, 82, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(l.x, l.y, glowR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Lantern body
       const lw = l.size * 0.85;
       const lh = l.size * 1.15;
       ctx.save();
       ctx.globalAlpha = l.alpha;
-      ctx.fillStyle = l.isWish ? '#E86A38' : '#D9803A';
+      ctx.fillStyle = l.isWish ? '#DC6636' : '#C9783B';
       ctx.beginPath();
-      ctx.roundRect(l.x - lw / 2, l.y - lh / 2, lw, lh, l.isWish ? 4 : 2);
+      ctx.roundRect(l.x - lw / 2, l.y - lh / 2, lw, lh, l.isWish ? 3 : 2);
       ctx.fill();
       ctx.fillStyle = '#FFE4A3';
       ctx.fillRect(l.x - lw * 0.28, l.y - lh * 0.15, lw * 0.56, lh * 0.42);
-      ctx.fillStyle = '#8F3C22';
+      ctx.fillStyle = '#7C321C';
       ctx.fillRect(l.x - lw * 0.35, l.y - lh / 2, lw * 0.7, 2);
       ctx.fillRect(l.x - lw * 0.28, l.y + lh / 2 - 2, lw * 0.56, 2);
       ctx.restore();
 
-      // Wish lantern pill tag
       if (l.isWish && l.text) {
         ctx.save();
         ctx.font = '500 11px "PingFang SC", "Microsoft YaHei", sans-serif';
         const label = `${l.nickname ? `${l.nickname}: ` : ''}${l.text}`;
         const tw = ctx.measureText(label).width;
         const bx = Math.max(12, Math.min(this.width - tw - 36, l.x + lw / 2 + 10));
-        const by = l.y - 12;
+        const by = l.y - 11;
 
-        ctx.fillStyle = 'rgba(10, 17, 32, 0.72)';
-        ctx.strokeStyle = 'rgba(244, 206, 133, 0.34)';
+        ctx.fillStyle = 'rgba(9, 9, 11, 0.78)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(bx, by, tw + 26, 22, 11);
+        ctx.roundRect(bx, by, tw + 26, 22, 6);
         ctx.fill();
         ctx.stroke();
 
-        const mini = this._getMiniAvatar(l.avatarId);
         ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(mini, bx + 4, by + 3, 16, 16);
+        ctx.drawImage(this._getMiniAvatar(l.avatarId), bx + 4, by + 3, 16, 16);
 
-        ctx.fillStyle = '#FAF3E3';
+        ctx.fillStyle = '#F5EFE2';
         ctx.textBaseline = 'middle';
         ctx.fillText(label, bx + 23, by + 11.5);
         ctx.restore();
@@ -969,109 +1007,107 @@ export class FestivalStage {
     }
   }
 
-  _renderSkyline(ctx, hy) {
-    if (!this.skyline) return;
+  private _renderSkyline(ctx: CanvasRenderingContext2D, hy: number): void {
     ctx.save();
+    // Soft distant mountain ridge layer behind buildings for depth
+    ctx.fillStyle = '#0D1629';
+    ctx.beginPath();
+    ctx.moveTo(0, hy);
+    ctx.quadraticCurveTo(this.width * 0.18, hy - 78, this.width * 0.36, hy - 28);
+    ctx.quadraticCurveTo(this.width * 0.55, hy - 64, this.width * 0.76, hy - 32);
+    ctx.quadraticCurveTo(this.width * 0.9, hy - 72, this.width, hy - 44);
+    ctx.lineTo(this.width, hy);
+    ctx.closePath();
+    ctx.fill();
+
     for (const b of this.skyline) {
       const top = hy - b.h;
-      ctx.fillStyle = '#0A1120';
+      ctx.fillStyle = '#090F1C';
       ctx.fillRect(b.x, top, b.w, b.h + 2);
 
       if (b.roof === 'pagoda') {
-        // Upturned Liyue pavilion eaves
-        ctx.fillStyle = '#080E1B';
-        ctx.beginPath();
-        ctx.moveTo(b.x - 10, top + 6);
-        ctx.quadraticCurveTo(b.x + b.w * 0.5, top - 16, b.x + b.w + 10, top + 6);
-        ctx.lineTo(b.x + b.w + 5, top + 10);
-        ctx.lineTo(b.x - 5, top + 10);
-        ctx.closePath();
-        ctx.fill();
-        // Tiny warm lantern dots on eaves
-        ctx.fillStyle = 'rgba(244, 180, 88, 0.85)';
-        ctx.fillRect(b.x - 6, top + 9, 3, 4);
-        ctx.fillRect(b.x + b.w + 3, top + 9, 3, 4);
+        // Stepped pixel-inspired Liyue pavilion roof eaves
+        ctx.fillStyle = '#070C17';
+        ctx.fillRect(b.x - 6, top + 2, b.w + 12, 4);
+        ctx.fillRect(b.x + 2, top - 4, b.w - 4, 6);
+        ctx.fillRect(b.x + 8, top - 8, Math.max(8, b.w - 16), 4);
+        ctx.fillStyle = 'rgba(244, 184, 92, 0.85)';
+        ctx.fillRect(b.x - 4, top + 6, 3, 4);
+        ctx.fillRect(b.x + b.w + 1, top + 6, 3, 4);
       } else if (b.roof === 'spire') {
-        ctx.fillStyle = '#09101E';
+        ctx.fillStyle = '#070C17';
         ctx.beginPath();
         ctx.moveTo(b.x + b.w * 0.25, top);
-        ctx.lineTo(b.x + b.w * 0.5, top - 42);
+        ctx.lineTo(b.x + b.w * 0.5, top - 38);
         ctx.lineTo(b.x + b.w * 0.75, top);
         ctx.closePath();
         ctx.fill();
-        // Illuminated observatory clockface
-        ctx.fillStyle = 'rgba(244, 206, 133, 0.85)';
+        ctx.fillStyle = 'rgba(244, 206, 133, 0.88)';
         ctx.beginPath();
-        ctx.arc(b.x + b.w * 0.5, top + 18, 6, 0, Math.PI * 2);
+        ctx.arc(b.x + b.w * 0.5, top + 18, 5, 0, Math.PI * 2);
         ctx.fill();
       } else if (b.roof === 'step') {
-        ctx.fillStyle = '#0A1120';
-        ctx.fillRect(b.x + b.w * 0.2, top - 14, b.w * 0.6, 14);
+        ctx.fillStyle = '#090F1C';
+        ctx.fillRect(b.x + b.w * 0.2, top - 12, b.w * 0.6, 12);
       }
 
-      // Warm lit windows
       for (const win of b.windows) {
-        ctx.globalAlpha = 0.7 + 0.3 * Math.sin(this.elapsed * 0.8 + win.flicker);
+        ctx.globalAlpha = 0.65 + 0.35 * Math.sin(this.elapsed * 0.8 + win.flicker);
         ctx.fillStyle = win.color;
-        ctx.fillRect(b.x + win.ox, top + win.oy, 4, 5);
+        ctx.fillRect(b.x + win.ox, top + win.oy, 4, 4);
       }
       ctx.globalAlpha = 1;
     }
 
-    // Subtle warm shore ribbon along horizon line
-    const shore = ctx.createLinearGradient(0, hy - 3, 0, hy + 4);
+    const shore = ctx.createLinearGradient(0, hy - 2, 0, hy + 4);
     shore.addColorStop(0, 'rgba(244, 206, 133, 0)');
-    shore.addColorStop(0.5, 'rgba(244, 206, 133, 0.38)');
+    shore.addColorStop(0.5, 'rgba(244, 206, 133, 0.3)');
     shore.addColorStop(1, 'rgba(244, 206, 133, 0)');
     ctx.fillStyle = shore;
-    ctx.fillRect(0, hy - 3, this.width, 7);
+    ctx.fillRect(0, hy - 2, this.width, 6);
     ctx.restore();
   }
 
-  _renderWaterAndReflections(ctx, w, h, hy) {
+  private _renderWaterAndReflections(ctx: CanvasRenderingContext2D, w: number, h: number, hy: number): void {
     const lake = ctx.createLinearGradient(0, hy, 0, h);
-    lake.addColorStop(0, '#0C1830');
-    lake.addColorStop(0.42, '#091224');
-    lake.addColorStop(1, '#060A14');
+    lake.addColorStop(0, '#0B1529');
+    lake.addColorStop(0.45, '#080F1E');
+    lake.addColorStop(1, '#050811');
     ctx.fillStyle = lake;
     ctx.fillRect(0, hy, w, h - hy);
 
-    // Clip to water region and draw mirrored compressed firework reflections
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, hy, w, h - hy);
     ctx.clip();
 
-    // Moon shimmer track on water
-    const mx = w * 0.84;
+    const mx = w < 680 ? w * 0.85 : w * 0.84;
     for (let i = 0; i < 12; i++) {
       const ry = hy + 8 + i * 11;
       if (ry > h) break;
-      const rw = 20 + i * 5 + Math.sin(this.elapsed * 2 + i) * 10;
-      ctx.fillStyle = `rgba(250, 232, 186, ${0.14 - i * 0.01})`;
+      const rw = 18 + i * 5 + Math.sin(this.elapsed * 2 + i) * 9;
+      ctx.fillStyle = `rgba(249, 235, 200, ${0.12 - i * 0.008})`;
       ctx.fillRect(mx - rw / 2, ry, rw, 2);
     }
 
-    // Mirror active firework bursts & flashes softly onto the lake surface
     ctx.translate(0, hy * 1.48);
     ctx.scale(1, -0.48);
-    ctx.globalAlpha = 0.34;
-    this._renderParticles(ctx, 1, 0, 0.45);
-    this._renderRockets(ctx, 1, 0, 0.45);
+    ctx.globalAlpha = 0.36;
+    this._renderParticles(ctx, 1);
+    this._renderRockets(ctx, 1);
     ctx.restore();
 
-    // Subtle horizontal water ripple streaks across lake
     ctx.save();
-    for (let i = 0; i < 16; i++) {
-      const ry = hy + 6 + (i / 16) * (h - hy) * 0.72;
-      const shift = Math.sin(this.elapsed * 1.15 + i * 1.7) * 28;
-      ctx.fillStyle = 'rgba(250, 240, 210, 0.04)';
+    for (let i = 0; i < 14; i++) {
+      const ry = hy + 6 + (i / 14) * (h - hy) * 0.72;
+      const shift = Math.sin(this.elapsed * 1.1 + i * 1.7) * 24;
+      ctx.fillStyle = 'rgba(245, 239, 226, 0.035)';
       ctx.fillRect((i * 113 + shift) % w, ry, 42 + (i % 4) * 18, 1.5);
     }
     ctx.restore();
   }
 
-  _renderRockets(ctx, alphaScale = 1, _offset = 0, _scaleY = 1) {
+  private _renderRockets(ctx: CanvasRenderingContext2D, alphaScale = 1): void {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const r of this.rockets) {
@@ -1079,38 +1115,35 @@ export class FestivalStage {
       if (r.trail.length > 1) {
         ctx.beginPath();
         ctx.moveTo(r.trail[0].x, r.trail[0].y);
-        for (let i = 1; i < r.trail.length; i++) {
-          ctx.lineTo(r.trail[i].x, r.trail[i].y);
-        }
+        for (let i = 1; i < r.trail.length; i++) ctx.lineTo(r.trail[i].x, r.trail[i].y);
         ctx.strokeStyle = this._hexAlpha(headColor, 0.55 * alphaScale);
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.1;
         ctx.stroke();
       }
       ctx.fillStyle = `rgba(255, 248, 224, ${0.95 * alphaScale})`;
       ctx.beginPath();
-      ctx.arc(r.x, r.y, 2.5, 0, Math.PI * 2);
+      ctx.arc(r.x, r.y, 2.4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
 
-    // Render subtle launcher nickname badge beside rising rocket (sky pass only)
     if (alphaScale === 1) {
       ctx.save();
       ctx.font = '500 10px "PingFang SC", "Microsoft YaHei", sans-serif';
       for (const r of this.rockets) {
         if (!r.nickname) continue;
         const p = r.elapsed / r.duration;
-        const a = p < 0.8 ? 0.82 : (1 - p) * 4;
+        const a = p < 0.8 ? 0.78 : (1 - p) * 3.9;
         if (a <= 0.05) continue;
         ctx.globalAlpha = a;
-        ctx.fillStyle = '#FAF3E3';
+        ctx.fillStyle = '#F5EFE2';
         ctx.fillText(r.nickname, r.x + 8, r.y + 3);
       }
       ctx.restore();
     }
   }
 
-  _renderParticles(ctx, alphaScale = 1) {
+  private _renderParticles(ctx: CanvasRenderingContext2D, alphaScale = 1): void {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     for (const p of this.particles) {
@@ -1124,13 +1157,10 @@ export class FestivalStage {
         ctx.lineWidth = p.willow ? p.size * 0.7 : p.size * 0.58;
         ctx.beginPath();
         ctx.moveTo(p.trail[0].x, p.trail[0].y);
-        for (let i = 1; i < p.trail.length; i++) {
-          ctx.lineTo(p.trail[i].x, p.trail[i].y);
-        }
+        for (let i = 1; i < p.trail.length; i++) ctx.lineTo(p.trail[i].x, p.trail[i].y);
         ctx.lineTo(p.x, p.y);
         ctx.stroke();
       }
-
       ctx.fillStyle = this._hexAlpha(p.color, Math.min(1, alpha));
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.size * (0.55 + 0.45 * lifeRatio), 0, Math.PI * 2);
@@ -1139,42 +1169,40 @@ export class FestivalStage {
     ctx.restore();
   }
 
-  _renderPromenadeAndCharacters(ctx, w, h, now) {
-    const promenadeY = Math.max(this.horizonY + 36, h - this.dockSafeHeight - 10);
+  private _renderPromenadeAndCharacters(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
+    const promenadeY = Math.max(this.horizonY + 42, h - this.dockSafeHeight - 16);
 
-    // Scenic stone terrace railing & warm lantern posts along waterfront
+    // Subtle dark wooden/stone waterfront deck floor
     ctx.save();
-    ctx.fillStyle = 'rgba(12, 18, 30, 0.92)';
+    ctx.fillStyle = 'rgba(9, 10, 14, 0.9)';
     ctx.fillRect(0, promenadeY - 2, w, h - promenadeY + 4);
-    ctx.strokeStyle = 'rgba(244, 206, 133, 0.24)';
+    ctx.strokeStyle = 'rgba(245, 239, 226, 0.14)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, promenadeY - 1);
     ctx.lineTo(w, promenadeY - 1);
     ctx.stroke();
 
-    // Small warm harbor lamp posts along the promenade
-    const postCount = Math.max(3, Math.floor(w / 240));
+    // Minimalist harbor bollard lights along deck edge
+    const postCount = Math.max(3, Math.floor(w / 260));
     for (let i = 0; i <= postCount; i++) {
-      const lx = 36 + (i / postCount) * (w - 72);
-      const glow = ctx.createRadialGradient(lx, promenadeY - 28, 2, lx, promenadeY - 28, 42);
-      glow.addColorStop(0, 'rgba(244, 198, 112, 0.24)');
+      const lx = 40 + (i / postCount) * (w - 80);
+      const glow = ctx.createRadialGradient(lx, promenadeY - 24, 1, lx, promenadeY - 24, 34);
+      glow.addColorStop(0, 'rgba(244, 198, 112, 0.2)');
       glow.addColorStop(1, 'rgba(244, 198, 112, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(lx, promenadeY - 28, 42, 0, Math.PI * 2);
+      ctx.arc(lx, promenadeY - 24, 34, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#1F293B';
-      ctx.fillRect(lx - 1.5, promenadeY - 28, 3, 28);
+      ctx.fillStyle = '#1B202C';
+      ctx.fillRect(lx - 1, promenadeY - 24, 2, 24);
       ctx.fillStyle = '#FFE4A3';
-      ctx.beginPath();
-      ctx.arc(lx, promenadeY - 29, 3.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(lx - 2, promenadeY - 26, 4, 4);
     }
     ctx.restore();
 
-    // Draw pixel-art characters standing on the stone balustrade overlooking the sky & lake
+    // 20x24 full-body "拼像素小人" standing along the waterfront with soft elliptical ground shadows
     this.hitBoxes = [];
     const sorted = [...this.characters].sort((a, b) => {
       if (a.isSelf) return 1;
@@ -1182,64 +1210,86 @@ export class FestivalStage {
       return (a.isNpc ? 0 : 1) - (b.isNpc ? 0 : 1);
     });
 
-    const placedBubbles = [];
+    const isNarrow = w < 520;
+    const drawW = isNarrow ? 44 : 60; // 20x24 ratio preserved cleanly
+    const drawH = isNarrow ? 53 : 72;
+    const placedBubbles: { x: number; y: number; w: number; h: number }[] = [];
+    const placedTags: { x1: number; x2: number; row: number }[] = [];
+
     for (const c of sorted) {
       const sprite = this._getChibi(c.avatarId);
-      const drawW = 48; // 16 * 3
-      const drawH = 66; // 22 * 3
-      const cx = Math.max(28, Math.min(w - 28, c.displayX * w));
-      const bob = Math.sin(this.elapsed * 2.4 + c.phase) * 1.4;
+      const cx = Math.max(26, Math.min(w - 26, c.displayX * w));
+      const bob = Math.sin(this.elapsed * 2.5 + c.phase) * 1.4;
       const drawX = Math.round(cx - drawW / 2);
-      const drawY = Math.round(promenadeY - drawH + 10 + c.jumpOffset + bob);
+      const drawY = Math.round(promenadeY - drawH + 8 + c.jumpOffset + bob);
 
-      // Subtle warm highlight aura under self
+      // Soft ambient ground shadow underneath boots (scales slightly when jumping)
+      const shadowScale = Math.max(0.55, 1 + c.jumpOffset / 120);
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(cx, promenadeY + 5, (isNarrow ? 13 : 17) * shadowScale, 4 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
       if (c.isSelf) {
-        const selfGlow = ctx.createRadialGradient(cx, promenadeY - 8, 2, cx, promenadeY - 8, 30);
-        selfGlow.addColorStop(0, 'rgba(244, 206, 133, 0.28)');
-        selfGlow.addColorStop(1, 'rgba(244, 206, 133, 0)');
-        ctx.fillStyle = selfGlow;
+        const selfRing = ctx.createRadialGradient(cx, promenadeY + 4, 2, cx, promenadeY + 4, isNarrow ? 20 : 26);
+        selfRing.addColorStop(0, 'rgba(217, 167, 86, 0.34)');
+        selfRing.addColorStop(1, 'rgba(217, 167, 86, 0)');
+        ctx.fillStyle = selfRing;
         ctx.beginPath();
-        ctx.arc(cx, promenadeY - 8, 30, 0, Math.PI * 2);
+        ctx.ellipse(cx, promenadeY + 4, isNarrow ? 20 : 26, 6.5, 0, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
 
       ctx.save();
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(sprite, drawX, drawY, drawW, drawH);
       ctx.restore();
 
-      this.hitBoxes.push({ x: drawX - 4, y: drawY - 4, w: drawW + 8, h: drawH + 18, character: c });
+      this.hitBoxes.push({ x: drawX - 4, y: drawY - 4, w: drawW + 8, h: drawH + 22, character: c });
 
-      // Crisp name tag directly beneath feet on the promenade edge
+      // Clean architectural name tag with 2-row anti-collision stagger for narrow phones
       ctx.save();
       ctx.font = c.isSelf
-        ? '600 11px "PingFang SC", "Microsoft YaHei", sans-serif'
-        : '500 10px "PingFang SC", "Microsoft YaHei", sans-serif';
-      const label = c.isSelf ? `★ ${c.nickname}` : c.nickname;
+        ? '600 10px "PingFang SC", "Microsoft YaHei", sans-serif'
+        : '500 9.5px "PingFang SC", "Microsoft YaHei", sans-serif';
+      const label = c.nickname;
       const tw = ctx.measureText(label).width;
-      const ty = promenadeY + 13;
-      const tx = Math.max(tw / 2 + 8, Math.min(w - tw / 2 - 8, cx));
+      const padX = isNarrow ? 4 : 6;
+      const boxW = tw + padX * 2;
+      const tx = Math.max(boxW / 2 + 4, Math.min(w - boxW / 2 - 4, cx));
+      const x1 = tx - boxW / 2;
+      const x2 = tx + boxW / 2;
+      let row = 0;
+      if (placedTags.some((t) => t.row === 0 && x1 < t.x2 + 3 && x2 > t.x1 - 3)) {
+        row = 1;
+      }
+      placedTags.push({ x1, x2, row });
+      const ty = promenadeY + 14 + row * 17;
 
-      ctx.fillStyle = c.isSelf ? 'rgba(244, 206, 133, 0.2)' : 'rgba(6, 11, 22, 0.62)';
+      ctx.fillStyle = c.isSelf ? 'rgba(245, 239, 226, 0.16)' : 'rgba(9, 9, 11, 0.68)';
+      ctx.strokeStyle = c.isSelf ? 'rgba(217, 167, 86, 0.55)' : 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(tx - tw / 2 - 6, ty - 9, tw + 12, 16, 8);
+      ctx.roundRect(x1, ty - 7.5, boxW, 15, 4);
       ctx.fill();
+      ctx.stroke();
 
-      ctx.fillStyle = c.isSelf ? '#F7DCA0' : c.isNpc ? 'rgba(250, 243, 227, 0.72)' : '#FAF3E3';
+      ctx.fillStyle = c.isSelf ? '#F5EFE2' : c.isNpc ? 'rgba(245, 239, 226, 0.72)' : '#E4E4E7';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(label, tx, ty - 1);
+      ctx.fillText(label, tx, ty + 0.5);
       ctx.restore();
 
-      // Speech bubble above head (stagger vertically if another bubble overlaps horizontally)
+      // Anti-overlap speech bubble above doll
       const bubble = this.bubbles.get(c.id);
       if (bubble && now < bubble.until) {
         const rem = (bubble.until - now) / 1000;
-        const alpha = rem < 0.6 ? Math.max(0, rem / 0.6) : 1;
+        const alpha = rem < 0.55 ? Math.max(0, rem / 0.55) : 1;
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.font = '500 12px "PingFang SC", "Microsoft YaHei", sans-serif';
-        const bw = Math.min(220, ctx.measureText(bubble.text).width + 20);
+        const bw = Math.min(228, ctx.measureText(bubble.text).width + 20);
         const bh = 28;
         const bx = Math.max(10, Math.min(w - bw - 10, cx - bw / 2));
         let by = drawY - bh - 10;
@@ -1253,25 +1303,24 @@ export class FestivalStage {
         }
         placedBubbles.push({ x: bx, y: by, w: bw, h: bh });
 
-        ctx.fillStyle = 'rgba(10, 17, 32, 0.86)';
-        ctx.strokeStyle = 'rgba(244, 206, 133, 0.42)';
+        ctx.fillStyle = 'rgba(12, 13, 18, 0.9)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 12);
+        ctx.roundRect(bx, by, bw, bh, 8);
         ctx.fill();
         ctx.stroke();
 
-        // Tiny pointer tail only when resting directly above the speaker's head
         if (Math.abs(by - (drawY - bh - 10)) < 2) {
           ctx.beginPath();
           ctx.moveTo(cx - 5, by + bh);
-          ctx.lineTo(cx, by + bh + 6);
+          ctx.lineTo(cx, by + bh + 5);
           ctx.lineTo(cx + 5, by + bh);
-          ctx.fillStyle = 'rgba(10, 17, 32, 0.86)';
+          ctx.fillStyle = 'rgba(12, 13, 18, 0.9)';
           ctx.fill();
         }
 
-        ctx.fillStyle = '#FAF3E3';
+        ctx.fillStyle = '#F5EFE2';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(bubble.text, bx + bw / 2, by + bh / 2 + 0.5, bw - 14);
@@ -1280,7 +1329,7 @@ export class FestivalStage {
     }
   }
 
-  _hexAlpha(hex, alpha) {
+  private _hexAlpha(hex: string, alpha: number): string {
     const clean = hex.replace('#', '');
     if (clean.length !== 6) return `rgba(244, 206, 133, ${alpha})`;
     const r = parseInt(clean.slice(0, 2), 16);

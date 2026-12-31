@@ -1,8 +1,28 @@
 // Multi-user realtime synchronization via Mainland-China-friendly public WSS MQTT brokers
 // paired with BroadcastChannel local-tab sync and graceful solo festival companions.
 
-import { LiteMqttClient } from './mqtt-client.js';
-import { getAvatarById } from './avatars.js';
+import { LiteMqttClient } from './mqtt-client';
+import { getAvatarById } from './avatars';
+
+export type SyncStatus = 'connecting' | 'live' | 'local';
+
+export interface UserProfile {
+  avatarId: string;
+  nickname: string;
+  wish: string;
+  x: number;
+}
+
+export interface PeerState {
+  id: string;
+  avatarId: string;
+  nickname: string;
+  x: number;
+  wish: string;
+  lastSeen?: number;
+  isNpc: boolean;
+  isSelf?: boolean;
+}
 
 const BROKERS = [
   { name: 'EMQX 公共节点', url: 'wss://broker.emqx.io:8084/mqtt' },
@@ -14,50 +34,50 @@ const PRESENCE_INTERVAL_MS = 14000;
 const PEER_TTL_MS = 42000;
 const MAX_SEEN_IDS = 400;
 
-export const FESTIVAL_COMPANIONS = [
+export const FESTIVAL_COMPANIONS: PeerState[] = [
   {
     id: 'npc_hutao',
     avatarId: 'hutao',
-    nickname: '堂主·胡桃',
-    x: 0.14,
+    nickname: '堂主胡桃',
+    x: 0.13,
     wish: '大吉大利，愿大家2027十连双金！',
     isNpc: true,
   },
   {
-    id: 'npc_paimon',
-    avatarId: 'paimon',
-    nickname: '向导派蒙',
-    x: 0.28,
-    wish: '新年的第一顿大餐，也要一起吃呀！',
+    id: 'npc_columbina',
+    avatarId: 'columbina',
+    nickname: '哥伦比娅',
+    x: 0.27,
+    wish: '愿2027年的月色与烟花同样温柔。',
     isNpc: true,
   },
   {
-    id: 'npc_march7th',
-    avatarId: 'march7th',
-    nickname: '三月七',
+    id: 'npc_zhimasu',
+    avatarId: 'zhimasu',
+    nickname: '芝麻酥',
     x: 0.56,
-    wish: '茄子——把今晚的烟花全拍下来！',
+    wish: '喵呜……2027年平平安安、吃饱喝足。',
     isNpc: true,
   },
   {
-    id: 'npc_firefly',
-    avatarId: 'firefly',
-    nickname: '流萤',
+    id: 'npc_aria',
+    avatarId: 'aria',
+    nickname: '爱芮',
     x: 0.72,
-    wish: '能一起迎接2027年的星火，真好。',
+    wish: '把最高音献给2027的第一朵烟花！',
     isNpc: true,
   },
   {
-    id: 'npc_bangboo',
-    avatarId: 'bangboo',
-    nickname: '伊埃斯01',
+    id: 'npc_eous',
+    avatarId: 'eous',
+    nickname: '伊埃斯',
     x: 0.87,
     wish: '嗯呢嗯呢！（祝你2027好运连连！）',
     isNpc: true,
   },
 ];
 
-export function sanitizeRoomId(raw) {
+export function sanitizeRoomId(raw?: string | null): string {
   const cleaned = String(raw || '')
     .trim()
     .replace(/[^a-zA-Z0-9_-]/g, '')
@@ -65,67 +85,104 @@ export function sanitizeRoomId(raw) {
   return cleaned || 'global-2027';
 }
 
-export function sanitizeText(raw, maxLen = 40) {
+export function sanitizeText(raw?: string | null, maxLen = 40): string {
   return String(raw || '')
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, '')
     .trim()
     .slice(0, maxLen);
 }
 
-function clamp(num, min, max, fallback = 0.5) {
+function clamp(num: unknown, min: number, max: number, fallback = 0.5): number {
   const n = Number(num);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
 }
 
-function makeMsgId(peerId) {
+function makeMsgId(peerId: string): string {
   return `${peerId.slice(0, 6)}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export class RealtimePlaza {
-  constructor({ peerId, roomId, profile, onEvent, onStatusChange, onPeersChange }) {
-    this.peerId = peerId;
-    this.roomId = sanitizeRoomId(roomId);
-    this.profile = profile;
-    this.onEvent = onEvent || (() => {});
-    this.onStatusChange = onStatusChange || (() => {});
-    this.onPeersChange = onPeersChange || (() => {});
+export type PlazaEventPayload =
+  | {
+      kind: 'firework';
+      peerId: string;
+      avatarId: string;
+      nickname: string;
+      targetX: number;
+      targetY: number;
+      style: string;
+      colors: string[];
+      count: number;
+    }
+  | {
+      kind: 'wish';
+      peerId: string;
+      avatarId: string;
+      nickname: string;
+      text: string;
+      wishId: string;
+      asLantern: boolean;
+      ts: number;
+    }
+  | { kind: 'bubble'; peerId: string; avatarId: string; nickname: string; text: string }
+  | { kind: 'cheer'; peerId: string; avatarId: string; nickname: string; cheerKind: string };
 
-    this.status = 'connecting';
-    this.brokerIndex = 0;
-    this.activeBrokerName = BROKERS[0].name;
-    this.retryDelayMs = 3000;
-    this.reconnectTimer = null;
-    this.presenceTimer = null;
-    this.pruneTimer = null;
-    this.mqtt = null;
-    this.channel = null;
-    this.seenIds = new Set();
-    this.seenQueue = [];
-    this.peers = new Map();
-    this.destroyed = false;
+export interface RealtimePlazaOptions {
+  peerId: string;
+  roomId: string;
+  profile: UserProfile;
+  onEvent: (event: PlazaEventPayload) => void;
+  onStatusChange: (status: SyncStatus, brokerName: string) => void;
+  onPeersChange: (peers: PeerState[]) => void;
+}
+
+export class RealtimePlaza {
+  public peerId: string;
+  public roomId: string;
+  public status: SyncStatus = 'connecting';
+  public activeBrokerName = BROKERS[0].name;
+
+  private profile: UserProfile;
+  private onEvent: (event: PlazaEventPayload) => void;
+  private onStatusChange: (status: SyncStatus, brokerName: string) => void;
+  private onPeersChange: (peers: PeerState[]) => void;
+
+  private brokerIndex = 0;
+  private retryDelayMs = 3000;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private presenceTimer: ReturnType<typeof setInterval> | null = null;
+  private pruneTimer: ReturnType<typeof setInterval> | null = null;
+  private mqtt: LiteMqttClient | null = null;
+  private channel: BroadcastChannel | null = null;
+  private seenIds = new Set<string>();
+  private seenQueue: string[] = [];
+  private peers = new Map<string, PeerState>();
+  private destroyed = false;
+
+  constructor(opts: RealtimePlazaOptions) {
+    this.peerId = opts.peerId;
+    this.roomId = sanitizeRoomId(opts.roomId);
+    this.profile = { ...opts.profile };
+    this.onEvent = opts.onEvent;
+    this.onStatusChange = opts.onStatusChange;
+    this.onPeersChange = opts.onPeersChange;
   }
 
-  start() {
+  start(): void {
     this.destroyed = false;
     this._openBroadcastChannel();
     this._connectMqtt();
-
-    this.presenceTimer = setInterval(() => {
-      this.broadcastPresence();
-    }, PRESENCE_INTERVAL_MS);
-
-    this.pruneTimer = setInterval(() => {
-      this._pruneStalePeers();
-    }, 6000);
+    this.presenceTimer = setInterval(() => this.broadcastPresence(), PRESENCE_INTERVAL_MS);
+    this.pruneTimer = setInterval(() => this._pruneStalePeers(), 6000);
   }
 
-  updateProfile(profile) {
+  updateProfile(profile: UserProfile): void {
     this.profile = { ...profile };
     this.broadcastPresence();
   }
 
-  switchRoom(newRoomId) {
+  switchRoom(newRoomId: string): string {
     const clean = sanitizeRoomId(newRoomId);
     if (clean === this.roomId) return clean;
     this.roomId = clean;
@@ -142,7 +199,7 @@ export class RealtimePlaza {
     return this.roomId;
   }
 
-  reconnectNow() {
+  reconnectNow(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -151,21 +208,17 @@ export class RealtimePlaza {
     this._connectMqtt();
   }
 
-  getOnlinePeers() {
+  getOnlinePeers(): PeerState[] {
     return Array.from(this.peers.values());
   }
 
-  getOnlineCount() {
-    return this.peers.size + 1;
-  }
-
-  _setStatus(status) {
+  private _setStatus(status: SyncStatus): void {
     if (this.status === status) return;
     this.status = status;
     this.onStatusChange(status, this.activeBrokerName);
   }
 
-  _openBroadcastChannel() {
+  private _openBroadcastChannel(): void {
     if (this.channel) {
       try {
         this.channel.close();
@@ -178,8 +231,8 @@ export class RealtimePlaza {
       try {
         this.channel = new BroadcastChannel(`nye-2027-plaza-${this.roomId}`);
         this.channel.onmessage = (event) => {
-          const msg = event.data;
-          if (!msg || typeof msg !== 'object') return;
+          const msg = event.data as { subtopic?: string; payload?: Record<string, unknown> } | null;
+          if (!msg || typeof msg !== 'object' || !msg.subtopic || !msg.payload) return;
           this._handleEnvelope(msg.subtopic, msg.payload);
         };
       } catch {
@@ -188,7 +241,7 @@ export class RealtimePlaza {
     }
   }
 
-  _connectMqtt() {
+  private _connectMqtt(): void {
     if (this.destroyed) return;
     if (this.mqtt) {
       this.mqtt.disconnect();
@@ -207,35 +260,30 @@ export class RealtimePlaza {
         if (this.destroyed) return;
         this.retryDelayMs = 3000;
         this._setStatus('live');
-        this.mqtt.subscribe(`${TOPIC_ROOT}/${this.roomId}/#`);
+        this.mqtt?.subscribe(`${TOPIC_ROOT}/${this.roomId}/#`);
         this.broadcastPresence();
       },
       onMessage: (topic, payloadStr) => {
         const prefix = `${TOPIC_ROOT}/${this.roomId}/`;
         if (!topic.startsWith(prefix)) return;
         const subtopic = topic.slice(prefix.length);
-        let payload;
         try {
-          payload = JSON.parse(payloadStr);
+          const payload = JSON.parse(payloadStr) as Record<string, unknown>;
+          this._handleEnvelope(subtopic, payload);
         } catch {
-          return;
+          // ignore malformed messages
         }
-        this._handleEnvelope(subtopic, payload);
       },
       onClose: () => {
         if (this.destroyed) return;
         this._setStatus('local');
         this._scheduleReconnect();
       },
-      onError: () => {
-        // onClose handles fallback & retry
-      },
     });
-
     this.mqtt.connect();
   }
 
-  _scheduleReconnect() {
+  private _scheduleReconnect(): void {
     if (this.destroyed || this.reconnectTimer) return;
     const delay = this.retryDelayMs;
     this.retryDelayMs = Math.min(24000, this.retryDelayMs * 2);
@@ -247,26 +295,21 @@ export class RealtimePlaza {
     }, delay);
   }
 
-  _markSeen(id) {
+  private _markSeen(id: string): boolean {
     if (!id) return true;
     if (this.seenIds.has(id)) return false;
     this.seenIds.add(id);
     this.seenQueue.push(id);
     if (this.seenQueue.length > MAX_SEEN_IDS) {
       const oldest = this.seenQueue.shift();
-      this.seenIds.delete(oldest);
+      if (oldest) this.seenIds.delete(oldest);
     }
     return true;
   }
 
-  _publish(subtopic, data) {
+  private _publish(subtopic: string, data: Record<string, unknown>): void {
     const id = makeMsgId(this.peerId);
-    const payload = {
-      ...data,
-      id,
-      peerId: this.peerId,
-      ts: Date.now(),
-    };
+    const payload = { ...data, id, peerId: this.peerId, ts: Date.now() };
     this._markSeen(id);
 
     if (this.channel) {
@@ -276,20 +319,16 @@ export class RealtimePlaza {
         // ignore
       }
     }
-
     if (this.mqtt && this.mqtt.connected) {
-      const topic = `${TOPIC_ROOT}/${this.roomId}/${subtopic}`;
       try {
-        this.mqtt.publish(topic, JSON.stringify(payload));
+        this.mqtt.publish(`${TOPIC_ROOT}/${this.roomId}/${subtopic}`, JSON.stringify(payload));
       } catch {
         // ignore
       }
     }
-    return payload;
   }
 
-  broadcastPresence() {
-    if (!this.profile) return;
+  broadcastPresence(): void {
     this._publish('presence', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -298,30 +337,37 @@ export class RealtimePlaza {
     });
   }
 
-  broadcastFirework({ targetX, targetY, style, themeId, colors, count = 1 }) {
+  broadcastFirework(opts: {
+    targetX: number;
+    targetY: number;
+    style: string;
+    themeId: string;
+    colors: string[];
+    count: number;
+  }): void {
     this._publish('firework', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
-      targetX: clamp(targetX, 0.05, 0.95, 0.5),
-      targetY: clamp(targetY, 0.08, 0.62, 0.28),
-      style: sanitizeText(style, 20),
-      themeId: sanitizeText(themeId, 20),
-      colors: Array.isArray(colors) ? colors.slice(0, 4).filter((c) => /^#[0-9a-fA-F]{6}$/.test(c)) : undefined,
-      count: Math.min(5, Math.max(1, Number(count) || 1)),
+      targetX: clamp(opts.targetX, 0.05, 0.95, 0.5),
+      targetY: clamp(opts.targetY, 0.08, 0.62, 0.28),
+      style: sanitizeText(opts.style, 20),
+      themeId: sanitizeText(opts.themeId, 20),
+      colors: opts.colors.slice(0, 4).filter((c) => /^#[0-9a-fA-F]{6}$/.test(c)),
+      count: Math.min(5, Math.max(1, opts.count || 1)),
     });
   }
 
-  broadcastWish(wishObj) {
+  broadcastWish(opts: { wishId: string; text: string; asLantern: boolean }): void {
     this._publish('wish', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
-      text: sanitizeText(wishObj.text, 60),
-      wishId: sanitizeText(wishObj.wishId || '', 32),
-      asLantern: Boolean(wishObj.asLantern),
+      text: sanitizeText(opts.text, 60),
+      wishId: sanitizeText(opts.wishId, 32),
+      asLantern: Boolean(opts.asLantern),
     });
   }
 
-  broadcastBubble(text) {
+  broadcastBubble(text: string): void {
     this._publish('bubble', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -329,7 +375,7 @@ export class RealtimePlaza {
     });
   }
 
-  broadcastCheer(kind = 'finale') {
+  broadcastCheer(kind = 'finale'): void {
     this._publish('cheer', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -337,49 +383,45 @@ export class RealtimePlaza {
     });
   }
 
-  _handleEnvelope(subtopic, raw) {
-    if (!raw || typeof raw !== 'object') return;
+  private _handleEnvelope(subtopic: string, raw: Record<string, unknown>): void {
     if (typeof raw.peerId !== 'string' || raw.peerId === this.peerId) return;
     if (typeof raw.id === 'string' && !this._markSeen(raw.id)) return;
 
     const peerId = sanitizeText(raw.peerId, 32);
-    const avatar = getAvatarById(sanitizeText(raw.avatarId, 20));
-    const nickname = sanitizeText(raw.nickname, 14) || avatar.name;
+    const avatar = getAvatarById(sanitizeText(String(raw.avatarId || ''), 20));
+    const nickname = sanitizeText(String(raw.nickname || ''), 14) || avatar.name;
 
     if (subtopic === 'presence') {
       const existing = this.peers.get(peerId);
-      const nextPeer = {
+      this.peers.set(peerId, {
         id: peerId,
         avatarId: avatar.id,
         nickname,
         x: clamp(raw.x, 0.06, 0.94, existing ? existing.x : 0.2 + Math.random() * 0.6),
-        wish: sanitizeText(raw.wish, 60) || avatar.greeting,
+        wish: sanitizeText(String(raw.wish || ''), 60) || avatar.greeting,
         lastSeen: Date.now(),
         isNpc: false,
-      };
-      this.peers.set(peerId, nextPeer);
-      // Cap peer map to avoid unbounded growth in giant rooms
+      });
       if (this.peers.size > 40) {
         const oldestKey = this.peers.keys().next().value;
-        this.peers.delete(oldestKey);
+        if (oldestKey) this.peers.delete(oldestKey);
       }
       this.onPeersChange(this.getOnlinePeers());
       return;
     }
 
-    // Touch presence for any active sender
-    if (this.peers.has(peerId)) {
-      const p = this.peers.get(peerId);
-      p.lastSeen = Date.now();
-      p.avatarId = avatar.id;
-      p.nickname = nickname;
+    const existing = this.peers.get(peerId);
+    if (existing) {
+      existing.lastSeen = Date.now();
+      existing.avatarId = avatar.id;
+      existing.nickname = nickname;
     } else {
       this.peers.set(peerId, {
         id: peerId,
         avatarId: avatar.id,
         nickname,
         x: clamp(raw.targetX, 0.08, 0.92, 0.15 + Math.random() * 0.7),
-        wish: sanitizeText(raw.text || raw.wish, 60) || avatar.greeting,
+        wish: sanitizeText(String(raw.text || raw.wish || ''), 60) || avatar.greeting,
         lastSeen: Date.now(),
         isNpc: false,
       });
@@ -387,62 +429,62 @@ export class RealtimePlaza {
     }
 
     if (subtopic === 'firework') {
-      const validColors = Array.isArray(raw.colors)
-        ? raw.colors.filter((c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 4)
+      const colors = Array.isArray(raw.colors)
+        ? raw.colors.filter((c): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c)).slice(0, 4)
         : avatar.signatureColors;
-      this.onEvent('firework', {
+      this.onEvent({
+        kind: 'firework',
         peerId,
         avatarId: avatar.id,
         nickname,
         targetX: clamp(raw.targetX, 0.05, 0.95, 0.5),
         targetY: clamp(raw.targetY, 0.08, 0.62, 0.28),
-        style: sanitizeText(raw.style, 20) || 'chrysanthemum',
-        colors: validColors.length ? validColors : avatar.signatureColors,
+        style: sanitizeText(String(raw.style || ''), 20) || 'chrysanthemum',
+        colors: colors.length ? colors : avatar.signatureColors,
         count: Math.min(5, Math.max(1, Number(raw.count) || 1)),
       });
     } else if (subtopic === 'wish') {
-      const text = sanitizeText(raw.text, 60);
+      const text = sanitizeText(String(raw.text || ''), 60);
       if (!text) return;
-      const peer = this.peers.get(peerId);
-      if (peer) peer.wish = text;
-      this.onEvent('wish', {
+      const p = this.peers.get(peerId);
+      if (p) p.wish = text;
+      this.onEvent({
+        kind: 'wish',
         peerId,
         avatarId: avatar.id,
         nickname,
         text,
-        wishId: sanitizeText(raw.wishId, 32) || raw.id,
+        wishId: sanitizeText(String(raw.wishId || raw.id || ''), 32),
         asLantern: Boolean(raw.asLantern),
         ts: Date.now(),
       });
     } else if (subtopic === 'bubble') {
-      const text = sanitizeText(raw.text, 48);
+      const text = sanitizeText(String(raw.text || ''), 48);
       if (!text) return;
-      this.onEvent('bubble', { peerId, avatarId: avatar.id, nickname, text });
+      this.onEvent({ kind: 'bubble', peerId, avatarId: avatar.id, nickname, text });
     } else if (subtopic === 'cheer') {
-      this.onEvent('cheer', { peerId, avatarId: avatar.id, nickname, kind: sanitizeText(raw.kind, 20) });
+      this.onEvent({ kind: 'cheer', peerId, avatarId: avatar.id, nickname, cheerKind: sanitizeText(String(raw.kind || ''), 20) });
     }
   }
 
-  _pruneStalePeers() {
+  private _pruneStalePeers(): void {
     const now = Date.now();
     let changed = false;
     for (const [id, peer] of this.peers.entries()) {
-      if (now - peer.lastSeen > PEER_TTL_MS) {
+      if (peer.lastSeen && now - peer.lastSeen > PEER_TTL_MS) {
         this.peers.delete(id);
         changed = true;
       }
     }
-    if (changed) {
-      this.onPeersChange(this.getOnlinePeers());
-    }
+    if (changed) this.onPeersChange(this.getOnlinePeers());
   }
 
-  destroy() {
+  destroy(): void {
     this.destroyed = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.presenceTimer) clearInterval(this.presenceTimer);
     if (this.pruneTimer) clearInterval(this.pruneTimer);
-    if (this.mqtt) this.mqtt.disconnect();
+    this.mqtt?.disconnect();
     if (this.channel) {
       try {
         this.channel.close();

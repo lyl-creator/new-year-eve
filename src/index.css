@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+  --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
+  --color-ivory: #f5efe2;
+  --color-brass: #d9a756;
+  --color-vermilion: #d8493d;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #070b14;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Subtle dark scrollbar matching zinc surface system */
+.dark-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 239, 226, 0.2) transparent;
+}
+
+.dark-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.dark-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dark-scroll::-webkit-scrollbar-thumb {
+  background: rgba(245, 239, 226, 0.18);
+  border-radius: 999px;
+}
+
+.dark-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 239, 226, 0.34);
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Upper-sky wish danmaku */
+@keyframes danmaku-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-100vw - 120%));
+  }
+}
+
+.danmaku-pill {
+  animation: danmaku-scroll linear forwards;
+}
+
+/* Gentle bobbing animation for large preview pixel doll */
+@keyframes doll-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+.animate-doll-bob {
+  animation: doll-bob 2.4s ease-in-out infinite;
+}
+
+/* Fortune slip shake animation */
+@keyframes slip-shake {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(-2deg); }
+  45% { transform: rotate(2deg); }
+  70% { transform: rotate(-1.2deg); }
+}
+
+.animate-slip-shake {
+  animation: slip-shake 0.44s ease;
+}
+
+/* Rehearsal countdown numeral pop */
+@keyframes count-pop {
+  0% {
+    transform: scale(0.76);
+    opacity: 0.25;
+  }
+  30% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.96;
+  }
+}
+
+.animate-count-pop {
+  animation: count-pop 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Clean Radix modal/sheet/popover motion */
+@keyframes overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes overlay-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes dialog-in {
+  from { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+@keyframes dialog-out {
+  from { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  to { opacity: 0; transform: translate(-50%, -48%) scale(0.97); }
+}
+@keyframes sheet-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+@keyframes sheet-out {
+  from { transform: translateX(0); }
+  to { transform: translateX(100%); }
+}
+@keyframes popover-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+[data-radix-overlay][data-state="open"] {
+  animation: overlay-in 180ms ease-out;
+}
+[data-radix-overlay][data-state="closed"] {
+  animation: overlay-out 140ms ease-in;
+}
+[data-radix-dialog-content][data-state="open"] {
+  animation: dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+[data-radix-dialog-content][data-state="closed"] {
+  animation: dialog-out 140ms ease-in;
+}
+[data-radix-sheet-content][data-state="open"] {
+  animation: sheet-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+[data-radix-sheet-content][data-state="closed"] {
+  animation: sheet-out 180ms ease-in;
+}
+[data-radix-popper-content-wrapper] > [data-state="open"] {
+  animation: popover-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
