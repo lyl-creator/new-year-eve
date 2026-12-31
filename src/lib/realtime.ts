@@ -4,7 +4,7 @@
 import { LiteMqttClient } from './mqtt-client';
 import { getAvatarById } from './avatars';
 
-export type SyncStatus = 'connecting' | 'live' | 'local';
+export type SyncStatus = 'connecting' | 'live' | 'local' | 'left';
 
 export interface UserProfile {
   avatarId: string;
@@ -30,8 +30,8 @@ const BROKERS = [
 ];
 
 const TOPIC_ROOT = 'lyl-creator/nye-2027/v1/room';
-const PRESENCE_INTERVAL_MS = 14000;
-const PEER_TTL_MS = 42000;
+const PRESENCE_INTERVAL_MS = 12000;
+const PEER_TTL_MS = 32000;
 const MAX_SEEN_IDS = 400;
 
 export const FESTIVAL_COMPANIONS: PeerState[] = [
@@ -159,6 +159,7 @@ export class RealtimePlaza {
   private seenQueue: string[] = [];
   private peers = new Map<string, PeerState>();
   private destroyed = false;
+  private hasLeft = false;
 
   constructor(opts: RealtimePlazaOptions) {
     this.peerId = opts.peerId;
@@ -171,41 +172,135 @@ export class RealtimePlaza {
 
   start(): void {
     this.destroyed = false;
+    this.hasLeft = false;
+    this._startTimers();
     this._openBroadcastChannel();
     this._connectMqtt();
+  }
+
+  private _startTimers(): void {
+    this._clearTimers();
     this.presenceTimer = setInterval(() => this.broadcastPresence(), PRESENCE_INTERVAL_MS);
     this.pruneTimer = setInterval(() => this._pruneStalePeers(), 6000);
   }
 
-  updateProfile(profile: UserProfile): void {
-    this.profile = { ...profile };
-    this.broadcastPresence();
-  }
-
-  switchRoom(newRoomId: string): string {
-    const clean = sanitizeRoomId(newRoomId);
-    if (clean === this.roomId) return clean;
-    this.roomId = clean;
-    this.peers.clear();
-    this.onPeersChange(this.getOnlinePeers());
-
-    this._openBroadcastChannel();
-    if (this.mqtt && this.mqtt.connected) {
-      this.mqtt.subscribe(`${TOPIC_ROOT}/${this.roomId}/#`);
-      this.broadcastPresence();
-    } else {
-      this.reconnectNow();
-    }
-    return this.roomId;
-  }
-
-  reconnectNow(): void {
+  private _clearTimers(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.presenceTimer) {
+      clearInterval(this.presenceTimer);
+      this.presenceTimer = null;
+    }
+    if (this.pruneTimer) {
+      clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+  }
+
+  private _closeBroadcastChannel(): void {
+    if (this.channel) {
+      try {
+        this.channel.close();
+      } catch {
+        // ignore
+      }
+      this.channel = null;
+    }
+  }
+
+  updateProfile(profile: UserProfile): void {
+    this.profile = { ...profile };
+    if (!this.hasLeft) {
+      this.broadcastPresence();
+    }
+  }
+
+  switchRoom(newRoomId: string): string {
+    const clean = sanitizeRoomId(newRoomId);
+    if (clean === this.roomId && !this.hasLeft) return clean;
+    if (!this.hasLeft) {
+      this.sendLeaveBeacon('switch');
+    }
+    this.roomId = clean;
+    this.hasLeft = false;
+    this.destroyed = false;
+    this.peers.clear();
+    this.onPeersChange(this.getOnlinePeers());
+
+    this._startTimers();
+    this._openBroadcastChannel();
+    // Always reconnect MQTT so the broker LWT is bound to the new room topic
+    this.reconnectNow();
+    return this.roomId;
+  }
+
+  reconnectNow(): void {
+    this.hasLeft = false;
+    this.destroyed = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (!this.presenceTimer || !this.pruneTimer) {
+      this._startTimers();
+    }
+    if (!this.channel) {
+      this._openBroadcastChannel();
+    }
     this.retryDelayMs = 3000;
     this._connectMqtt();
+  }
+
+  sendLeaveBeacon(reason: 'close' | 'switch' | 'idle' | 'manual' = 'close'): void {
+    const id = makeMsgId(this.peerId);
+    const payload = { id, peerId: this.peerId, reason, ts: Date.now() };
+    this._markSeen(id);
+
+    if (this.channel) {
+      try {
+        this.channel.postMessage({ subtopic: 'leave', payload });
+      } catch {
+        // ignore
+      }
+    }
+    if (this.mqtt && this.mqtt.connected) {
+      try {
+        this.mqtt.publish(`${TOPIC_ROOT}/${this.roomId}/leave`, JSON.stringify(payload));
+      } catch {
+        // ignore
+      }
+    }
+
+    if (reason === 'close') {
+      this.hasLeft = true;
+      this._clearTimers();
+      this.mqtt?.disconnect(true);
+      this.mqtt = null;
+      this._closeBroadcastChannel();
+    }
+  }
+
+  leaveRoom(reason: 'idle' | 'manual' | 'close' = 'manual'): void {
+    if (this.hasLeft) return;
+    this.sendLeaveBeacon(reason);
+    this.hasLeft = true;
+    this._clearTimers();
+    this.mqtt?.disconnect(true);
+    this.mqtt = null;
+    this._closeBroadcastChannel();
+    this.peers.clear();
+    this.onPeersChange([]);
+    this._setStatus('left');
+  }
+
+  rejoin(): void {
+    this.hasLeft = false;
+    this.destroyed = false;
+    this._openBroadcastChannel();
+    this._startTimers();
+    this.reconnectNow();
   }
 
   getOnlinePeers(): PeerState[] {
@@ -219,14 +314,7 @@ export class RealtimePlaza {
   }
 
   private _openBroadcastChannel(): void {
-    if (this.channel) {
-      try {
-        this.channel.close();
-      } catch {
-        // ignore
-      }
-      this.channel = null;
-    }
+    this._closeBroadcastChannel();
     if (typeof BroadcastChannel !== 'undefined') {
       try {
         this.channel = new BroadcastChannel(`nye-2027-plaza-${this.roomId}`);
@@ -242,9 +330,9 @@ export class RealtimePlaza {
   }
 
   private _connectMqtt(): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.hasLeft) return;
     if (this.mqtt) {
-      this.mqtt.disconnect();
+      this.mqtt.disconnect(true);
       this.mqtt = null;
     }
 
@@ -253,17 +341,28 @@ export class RealtimePlaza {
     this._setStatus('connecting');
 
     const clientId = `nye27_${this.peerId.slice(0, 8)}_${Math.random().toString(36).slice(2, 6)}`;
+    const willPayload = JSON.stringify({
+      id: makeMsgId(this.peerId),
+      peerId: this.peerId,
+      reason: 'lwt',
+    });
+
     this.mqtt = new LiteMqttClient(broker.url, {
       clientId,
-      keepAliveSec: 45,
+      keepAliveSec: 30,
+      will: {
+        topic: `${TOPIC_ROOT}/${this.roomId}/leave`,
+        payload: willPayload,
+      },
       onConnect: () => {
-        if (this.destroyed) return;
+        if (this.destroyed || this.hasLeft) return;
         this.retryDelayMs = 3000;
         this._setStatus('live');
         this.mqtt?.subscribe(`${TOPIC_ROOT}/${this.roomId}/#`);
         this.broadcastPresence();
       },
       onMessage: (topic, payloadStr) => {
+        if (this.hasLeft) return;
         const prefix = `${TOPIC_ROOT}/${this.roomId}/`;
         if (!topic.startsWith(prefix)) return;
         const subtopic = topic.slice(prefix.length);
@@ -275,7 +374,7 @@ export class RealtimePlaza {
         }
       },
       onClose: () => {
-        if (this.destroyed) return;
+        if (this.destroyed || this.hasLeft) return;
         this._setStatus('local');
         this._scheduleReconnect();
       },
@@ -284,7 +383,7 @@ export class RealtimePlaza {
   }
 
   private _scheduleReconnect(): void {
-    if (this.destroyed || this.reconnectTimer) return;
+    if (this.destroyed || this.hasLeft || this.reconnectTimer) return;
     const delay = this.retryDelayMs;
     this.retryDelayMs = Math.min(24000, this.retryDelayMs * 2);
     this.brokerIndex = (this.brokerIndex + 1) % BROKERS.length;
@@ -308,6 +407,7 @@ export class RealtimePlaza {
   }
 
   private _publish(subtopic: string, data: Record<string, unknown>): void {
+    if (this.hasLeft) return;
     const id = makeMsgId(this.peerId);
     const payload = { ...data, id, peerId: this.peerId, ts: Date.now() };
     this._markSeen(id);
@@ -329,6 +429,7 @@ export class RealtimePlaza {
   }
 
   broadcastPresence(): void {
+    if (this.hasLeft) return;
     this._publish('presence', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -345,6 +446,7 @@ export class RealtimePlaza {
     colors: string[];
     count: number;
   }): void {
+    if (this.hasLeft) return;
     this._publish('firework', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -358,6 +460,7 @@ export class RealtimePlaza {
   }
 
   broadcastWish(opts: { wishId: string; text: string; asLantern: boolean }): void {
+    if (this.hasLeft) return;
     this._publish('wish', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -368,6 +471,7 @@ export class RealtimePlaza {
   }
 
   broadcastBubble(text: string): void {
+    if (this.hasLeft) return;
     this._publish('bubble', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -376,6 +480,7 @@ export class RealtimePlaza {
   }
 
   broadcastCheer(kind = 'finale'): void {
+    if (this.hasLeft) return;
     this._publish('cheer', {
       avatarId: this.profile.avatarId,
       nickname: sanitizeText(this.profile.nickname, 14),
@@ -388,6 +493,14 @@ export class RealtimePlaza {
     if (typeof raw.id === 'string' && !this._markSeen(raw.id)) return;
 
     const peerId = sanitizeText(raw.peerId, 32);
+
+    if (subtopic === 'leave') {
+      if (this.peers.delete(peerId)) {
+        this.onPeersChange(this.getOnlinePeers());
+      }
+      return;
+    }
+
     const avatar = getAvatarById(sanitizeText(String(raw.avatarId || ''), 20));
     const nickname = sanitizeText(String(raw.nickname || ''), 14) || avatar.name;
 
@@ -481,16 +594,12 @@ export class RealtimePlaza {
 
   destroy(): void {
     this.destroyed = true;
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    if (this.presenceTimer) clearInterval(this.presenceTimer);
-    if (this.pruneTimer) clearInterval(this.pruneTimer);
-    this.mqtt?.disconnect();
-    if (this.channel) {
-      try {
-        this.channel.close();
-      } catch {
-        // ignore
-      }
+    if (!this.hasLeft) {
+      this.sendLeaveBeacon('close');
     }
+    this._clearTimers();
+    this.mqtt?.disconnect(true);
+    this.mqtt = null;
+    this._closeBroadcastChannel();
   }
 }

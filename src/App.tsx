@@ -47,7 +47,7 @@ const KEYS = {
   peerId: 'nye2027_peer_id_v1',
   danmaku: 'nye2027_danmaku_v1',
   companions: 'nye2027_companions_v1',
-  audio: 'nye2027_audio_v1',
+  audio: 'nye2027_audio_v2',
 };
 
 interface AudioPrefs {
@@ -63,7 +63,7 @@ const VALID_BUILTIN_TRACKS = new Set<string>(BGM_TRACKS.map((t) => t.id));
 const DEFAULT_AUDIO: AudioPrefs = {
   sfxEnabled: true,
   sfxVolume: 0.85,
-  bgmEnabled: true,
+  bgmEnabled: false,
   bgmVolume: 0.34,
   bgmTrack: 'liyue',
 };
@@ -129,6 +129,8 @@ interface RehearsalView {
   tickKey: number;
 }
 
+const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+
 const DEFAULT_PROFILE: UserProfile = {
   avatarId: 'aether',
   nickname: '星辉旅人',
@@ -146,6 +148,8 @@ export function App() {
   const rehearsalTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const midnightCelebratedRef = useRef<Set<string>>(new Set());
   const lastTickSecRef = useRef<number>(-1);
+  const lastActivityAtRef = useRef<number>(Date.now());
+  const leftByUnloadRef = useRef<boolean>(false);
 
   const savedInit = loadJson<UserProfile | null>(KEYS.profile, null);
   // Migrate any legacy removed avatar ID safely on load
@@ -159,6 +163,9 @@ export function App() {
     sanitizeRoomId(new URLSearchParams(window.location.search).get('room') || 'global-2027')
   );
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('connecting');
+  const [leaveReason, setLeaveReason] = useState<null | 'idle' | 'manual'>(null);
+  const syncStatusRef = useRef<SyncStatus>(syncStatus);
+  syncStatusRef.current = syncStatus;
   const [brokerName, setBrokerName] = useState('EMQX 公共节点');
   const [onlinePeers, setOnlinePeers] = useState<PeerState[]>([]);
 
@@ -490,6 +497,74 @@ export function App() {
       sound.destroy();
     };
   }, [addWish, pushDanmaku, syncStageCharacters]);
+
+  // Auto-leave room on tab close/unload or after 10 minutes of user inactivity
+  useEffect(() => {
+    let lastMoveStamp = 0;
+    const markActivity = () => {
+      if (syncStatusRef.current !== 'left') {
+        lastActivityAtRef.current = Date.now();
+      }
+    };
+    const onPointerMove = () => {
+      const now = Date.now();
+      if (now - lastMoveStamp < 4000) return;
+      lastMoveStamp = now;
+      markActivity();
+    };
+    const checkIdle = () => {
+      if (syncStatusRef.current === 'left') return;
+      if (Date.now() - lastActivityAtRef.current >= IDLE_TIMEOUT_MS) {
+        plazaRef.current?.leaveRoom('idle');
+        setLeaveReason('idle');
+        toast('超过 10 分钟未操作，已自动退出房间');
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdle();
+      }
+    };
+    const onUnload = () => {
+      if (syncStatusRef.current !== 'left') {
+        leftByUnloadRef.current = true;
+        plazaRef.current?.sendLeaveBeacon('close');
+      }
+    };
+    const onPageShow = (ev: PageTransitionEvent) => {
+      if (ev.persisted && leftByUnloadRef.current) {
+        leftByUnloadRef.current = false;
+        lastActivityAtRef.current = Date.now();
+        setLeaveReason(null);
+        plazaRef.current?.rejoin();
+      }
+    };
+
+    window.addEventListener('pointerdown', markActivity, { passive: true });
+    window.addEventListener('keydown', markActivity, { passive: true });
+    window.addEventListener('touchstart', markActivity, { passive: true });
+    window.addEventListener('wheel', markActivity, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onUnload);
+    window.addEventListener('beforeunload', onUnload);
+    window.addEventListener('pageshow', onPageShow);
+
+    const idleTimer = setInterval(checkIdle, 5000);
+
+    return () => {
+      clearInterval(idleTimer);
+      window.removeEventListener('pointerdown', markActivity);
+      window.removeEventListener('keydown', markActivity);
+      window.removeEventListener('touchstart', markActivity);
+      window.removeEventListener('wheel', markActivity);
+      window.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onUnload);
+      window.removeEventListener('beforeunload', onUnload);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
 
   // Measure dock height dynamically so pixel dolls always stand clearly above it
   useEffect(() => {
@@ -841,6 +916,21 @@ export function App() {
     );
   };
 
+  const handleLeaveRoom = useCallback(() => {
+    leftByUnloadRef.current = false;
+    plazaRef.current?.leaveRoom('manual');
+    setLeaveReason('manual');
+    toast(`已退出房间「${roomId}」`);
+  }, [roomId]);
+
+  const handleRejoinRoom = useCallback(() => {
+    leftByUnloadRef.current = false;
+    lastActivityAtRef.current = Date.now();
+    setLeaveReason(null);
+    plazaRef.current?.rejoin();
+    toast.success(`已重新加入房间「${roomId}」`);
+  }, [roomId]);
+
   const startRehearsal = () => {
     soundRef.current?.unlock();
     if (rehearsalActiveRef.current) return;
@@ -972,7 +1062,27 @@ export function App() {
               onToggleZen={() => setZenMode(true)}
             />
 
-            {showHint && !profileOpen && (
+            {syncStatus === 'left' && !profileOpen && (
+              <div
+                id="rejoin-banner"
+                className="fixed left-1/2 top-[118px] z-20 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-md border border-[#D8CBB3] bg-[#FAF5EB]/96 px-3.5 py-2 text-xs text-[#231E26] shadow-lg backdrop-blur-sm md:top-[108px]"
+              >
+                <span className="leading-snug">
+                  {leaveReason === 'idle'
+                    ? `超过 10 分钟未操作，已自动退出房间「${roomId}」`
+                    : `已离开房间「${roomId}」`}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRejoinRoom}
+                  className="cursor-pointer rounded-sm bg-[#D4433A] px-2.5 py-1 text-[11px] font-medium text-[#FFFDF8] transition hover:bg-[#BE362E]"
+                >
+                  重新加入房间
+                </button>
+              </div>
+            )}
+
+            {showHint && !profileOpen && syncStatus !== 'left' && (
               <div className="pointer-events-none fixed left-1/2 top-[112px] z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-md border border-[#EADBBF]/18 bg-[#0F172B]/65 px-3 py-1 text-[11px] text-[#E8DFCE] backdrop-blur-sm md:block">
                 点击夜空放烟花 · 拖动小人换位置 · ← → 漫步 · Space 齐鸣
               </div>
@@ -1088,6 +1198,9 @@ export function App() {
           onlineCount={onlinePeers.length + 1}
           companionsEnabled={companionsEnabled}
           onSwitchRoom={(raw) => {
+            lastActivityAtRef.current = Date.now();
+            setLeaveReason(null);
+            leftByUnloadRef.current = false;
             const clean = plazaRef.current?.switchRoom(raw) || sanitizeRoomId(raw);
             setRoomId(clean);
             const nextUrl = new URL(window.location.href);
@@ -1106,9 +1219,14 @@ export function App() {
             }
           }}
           onReconnect={() => {
+            lastActivityAtRef.current = Date.now();
+            setLeaveReason(null);
+            leftByUnloadRef.current = false;
             plazaRef.current?.reconnectNow();
             toast('正在重新连接公共节点…');
           }}
+          onLeaveRoom={handleLeaveRoom}
+          onRejoinRoom={handleRejoinRoom}
           onToggleCompanions={(v) => {
             setCompanionsEnabled(v);
             localStorage.setItem(KEYS.companions, String(v));
@@ -1117,12 +1235,18 @@ export function App() {
         />
 
         <Toaster
-          position="top-center"
+          position="bottom-center"
           theme="light"
-          offset={{ top: 108 }}
-          mobileOffset={{ top: 132 }}
+          offset={{ bottom: 88 }}
+          mobileOffset={{ bottom: 132 }}
           toastOptions={{
-            className: 'bg-[#FAF5EB] border border-[#D8CBB3] text-[#231E26] text-xs shadow-xl',
+            style: {
+              background: '#FAF5EB',
+              border: '1px solid #D8CBB3',
+              color: '#231E26',
+              fontSize: '12px',
+              boxShadow: '0 12px 32px rgba(4, 8, 20, 0.35)',
+            },
           }}
         />
       </div>

@@ -1,16 +1,14 @@
-// Reference-matched 28x32 big-head fluffy chibi pixel sprite composer.
-// Inspired by the user's 5 reference sprites:
-// - Huge fluffy organic head (~60% height, y=4..20) with color-matched sel-out contours (hairEdge)
-// - Asymmetric spiky hair tufts, crown cowlicks, diagonal highlight streaks, bangs dipping between eyes
-// - Iconic 2x3 three-tone vertical gradient glowing eyes (x=10..11 & 16..17, y=14..16)
-// - Soft 2x1 peach center dot, blush corners, warm terracotta neck shadow (#9E6858)
-// - Ultra-compact squishy torso (y=20..26), stubby side arms, 3px flat boots (y=27..30)
+// Reference-matched 28x32 big-head fluffy chibi pixel sprite composer
+// with character-specific head shapes, elf ears, barefoot sandals, dual-tone eyes,
+// and handcrafted per-character signature details for all 36 characters.
 // ZERO harsh #000000 or #1D1829 outlines.
 
 export const SPRITE_W = 28;
 export const SPRITE_H = 32;
 
 export type SpritePose = 'idle' | 'blink' | 'walkL' | 'walkR' | 'cheer';
+
+export type HeadShape = 'fluffy' | 'sleek' | 'twinBuns' | 'petite' | 'spiky';
 
 export type BackHairStyle =
   | 'short'
@@ -24,7 +22,7 @@ export type BackHairStyle =
   | 'ringlets';
 
 export type BangsStyle = 'himeBlunt' | 'partedSoft' | 'spikyBoy' | 'sideSweep' | 'fluffyBob';
-export type EyeStyle = 'dot' | 'sleek' | 'bright' | 'hetero' | 'serene';
+export type EyeStyle = 'dot' | 'sleek' | 'bright' | 'hetero' | 'serene' | 'dual';
 export type MouthStyle = 'smile' | 'neutral' | 'cat';
 export type OutfitStyle =
   | 'coatTails'
@@ -63,31 +61,13 @@ export type HeadwearStyle =
   | 'fireflyRibbon'
   | 'kafkaShades';
 
-export type ExtraAccent =
-  | 'hutaoTails'
-  | 'zhongliTie'
-  | 'anastasyaGem'
-  | 'bladeBandage'
-  | 'marchCamera'
-  | 'danhengCloud'
-  | 'caelusTicket'
-  | 'sandroneGear'
-  | 'furinaBow'
-  | 'columbinaVeil'
-  | 'lindverneFlame'
-  | 'jingyuanPauldrons'
-  | 'wiseZip'
-  | 'zhuyuanTabs'
-  | 'ariaStreak'
-  | 'nangongyuTips';
-
 export type CustomSpecies = 'human' | 'zhimasu' | 'eous';
 
 export interface SpriteColors {
   hair: string;
   hairShade: string;
   hairLight: string;
-  hairEdge?: string; // color-matched sel-out contour (never pure black)
+  hairEdge?: string;
   hairTip?: string;
   skin?: string;
   skinShade?: string;
@@ -117,17 +97,18 @@ export interface SpriteColors {
 export interface SpriteSpec {
   species?: CustomSpecies;
   portraitCropY?: number;
+  headShape?: HeadShape;
+  elfEars?: boolean;
+  barefoot?: boolean;
   backHair: BackHairStyle;
   bangs: BangsStyle;
   eyeStyle: EyeStyle;
   mouthStyle?: MouthStyle;
   outfit: OutfitStyle;
   headwear: HeadwearStyle;
-  extraAccent?: ExtraAccent;
   colors: SpriteColors;
 }
 
-// Color helpers to derive sel-out contour & 3-tone eye shades safely without pure black
 function parseHex(hex: string): [number, number, number] {
   const clean = hex.replace('#', '');
   if (clean.length !== 6) return [80, 80, 100];
@@ -139,7 +120,7 @@ function parseHex(hex: string): [number, number, number] {
 }
 
 function toHex(r: number, g: number, b: number): string {
-  const clamp = (v: number) => Math.max(24, Math.min(255, Math.round(v)));
+  const clamp = (v: number) => Math.max(26, Math.min(255, Math.round(v)));
   return `#${clamp(r).toString(16).padStart(2, '0')}${clamp(g).toString(16).padStart(2, '0')}${clamp(b).toString(16).padStart(2, '0')}`;
 }
 
@@ -171,9 +152,7 @@ class PixelBuf {
   rect(x: number, y: number, w: number, h: number, color: string | undefined | null): void {
     if (!color) return;
     for (let dy = 0; dy < h; dy++) {
-      for (let dx = 0; dx < w; dx++) {
-        this.px(x + dx, y + dy, color);
-      }
+      for (let dx = 0; dx < w; dx++) this.px(x + dx, y + dy, color);
     }
   }
 
@@ -189,20 +168,12 @@ class PixelBuf {
       for (let dx = 0; dx < w; dx++) {
         const ix = Math.round(x + dx);
         const iy = Math.round(y + dy);
-        if (ix >= 0 && ix < this.w && iy >= 0 && iy < this.h) {
-          this.grid[iy][ix] = null;
-        }
+        if (ix >= 0 && ix < this.w && iy >= 0 && iy < this.h) this.grid[iy][ix] = null;
       }
     }
   }
-
-  has(x: number, y: number): boolean {
-    if (x < 0 || x >= this.w || y < 0 || y >= this.h) return false;
-    return this.grid[y][x] !== null;
-  }
 }
 
-// Compute sel-out edge & 3-tone eye palette for any SpriteColors
 function getPalette(c: SpriteColors) {
   const hairEdge = c.hairEdge || shadeColor(c.hairShade, 0.78, 12);
   const topEdge = shadeColor(c.topShade, 0.78, 10);
@@ -212,13 +183,6 @@ function getPalette(c: SpriteColors) {
   const eyeRight = c.eyeRight || c.eye;
   const eyeRightDark = c.eyeRightDark || shadeColor(eyeRight, 0.62, 14);
   const eyeRightGlow = c.eyeRightGlow || tintColor(eyeRight, 0.42);
-  const skin = c.skin || '#FFE5D2';
-  const skinShade = c.skinShade || '#EBBFA8';
-  const neckShade = c.neckShade || '#9E6858';
-  const blush = c.blush || '#F49D9F';
-  const lipDot = '#F5C4B8';
-  const eyeSparkle = c.eyeSparkle || '#FFF9F2';
-
   return {
     hairEdge,
     topEdge,
@@ -228,12 +192,12 @@ function getPalette(c: SpriteColors) {
     eyeRight,
     eyeRightDark,
     eyeRightGlow,
-    skin,
-    skinShade,
-    neckShade,
-    blush,
-    lipDot,
-    eyeSparkle,
+    skin: c.skin || '#FFE5D2',
+    skinShade: c.skinShade || '#EBBFA8',
+    neckShade: c.neckShade || '#9E6858',
+    blush: c.blush || '#F49D9F',
+    lipDot: '#F5C4B8',
+    eyeSparkle: c.eyeSparkle || '#FFF9F2',
   };
 }
 
@@ -241,193 +205,167 @@ function getPalette(c: SpriteColors) {
 
 function drawZhimasu(buf: PixelBuf, c: SpriteColors, pose: SpritePose): void {
   const p = getPalette(c);
-  const shiftY = pose === 'cheer' ? -1 : 0;
+  const sy = pose === 'cheer' ? -1 : 0;
   const wx = pose === 'walkL' ? -1 : pose === 'walkR' ? 1 : 0;
-
   const fur = c.hair;
   const furLight = c.hairLight;
   const furShade = c.hairShade;
   const furEdge = p.hairEdge;
   const earRed = c.accent;
   const bandage = c.trim;
-  const wrapA = c.top;
-  const wrapB = c.topShade;
   const gold = c.bottom;
 
-  // Cat ears (y=5..12) with sel-out edge
-  buf.px(6 + wx, 5 + shiftY, furEdge);
-  buf.span(6 + shiftY, 5 + wx, 7 + wx, furEdge);
-  buf.span(7 + shiftY, 5 + wx, 8 + wx, fur);
-  buf.px(5 + wx, 7 + shiftY, furEdge);
-  buf.span(8 + shiftY, 5 + wx, 9 + wx, fur);
-  buf.px(5 + wx, 8 + shiftY, furEdge);
-  buf.span(9 + shiftY, 5 + wx, 10 + wx, fur);
-  buf.px(5 + wx, 9 + shiftY, furEdge);
-  // Left red inner ear
-  buf.px(7 + wx, 7 + shiftY, earRed);
-  buf.span(8 + shiftY, 7 + wx, 8 + wx, earRed);
-  buf.span(9 + shiftY, 7 + wx, 8 + wx, '#E86E74');
+  // Pointy cat ears
+  buf.px(6 + wx, 5 + sy, furEdge);
+  buf.span(6 + sy, 5 + wx, 7 + wx, furEdge);
+  buf.span(7 + sy, 5 + wx, 8 + wx, fur);
+  buf.span(8 + sy, 5 + wx, 9 + wx, fur);
+  buf.span(9 + sy, 5 + wx, 10 + wx, fur);
+  buf.px(5 + wx, 7 + sy, furEdge);
+  buf.px(5 + wx, 8 + sy, furEdge);
+  buf.px(5 + wx, 9 + sy, furEdge);
+  buf.px(7 + wx, 7 + sy, earRed);
+  buf.span(8 + sy, 7 + wx, 8 + wx, earRed);
+  buf.span(9 + sy, 7 + wx, 8 + wx, '#EE7278');
 
-  buf.px(21 + wx, 5 + shiftY, furEdge);
-  buf.span(6 + shiftY, 20 + wx, 22 + wx, furEdge);
-  buf.span(7 + shiftY, 19 + wx, 22 + wx, fur);
-  buf.px(22 + wx, 7 + shiftY, furEdge);
-  buf.span(8 + shiftY, 18 + wx, 22 + wx, fur);
-  buf.px(22 + wx, 8 + shiftY, furEdge);
-  buf.span(9 + shiftY, 17 + wx, 22 + wx, fur);
-  buf.px(22 + wx, 9 + shiftY, furEdge);
-  // Right red inner ear
-  buf.px(20 + wx, 7 + shiftY, earRed);
-  buf.span(8 + shiftY, 19 + wx, 20 + wx, earRed);
-  buf.span(9 + shiftY, 19 + wx, 20 + wx, '#E86E74');
+  buf.px(21 + wx, 5 + sy, furEdge);
+  buf.span(6 + sy, 20 + wx, 22 + wx, furEdge);
+  buf.span(7 + sy, 19 + wx, 22 + wx, fur);
+  buf.span(8 + sy, 18 + wx, 22 + wx, fur);
+  buf.span(9 + sy, 17 + wx, 22 + wx, fur);
+  buf.px(22 + wx, 7 + sy, furEdge);
+  buf.px(22 + wx, 8 + sy, furEdge);
+  buf.px(22 + wx, 9 + sy, furEdge);
+  buf.px(20 + wx, 7 + sy, earRed);
+  buf.span(8 + sy, 19 + wx, 20 + wx, earRed);
+  buf.span(9 + sy, 19 + wx, 20 + wx, '#EE7278');
 
-  // Plump rounded mochi cat head & body (y=8..21)
-  buf.span(8 + shiftY, 10 + wx, 17 + wx, furEdge);
-  buf.span(9 + shiftY, 8 + wx, 19 + wx, fur);
-  buf.span(9 + shiftY, 10 + wx, 16 + wx, furLight);
-  buf.px(7 + wx, 9 + shiftY, furEdge);
-  buf.px(20 + wx, 9 + shiftY, furEdge);
+  // Plump mochi body
+  buf.span(8 + sy, 10 + wx, 17 + wx, furEdge);
+  buf.span(9 + sy, 8 + wx, 19 + wx, fur);
+  buf.span(9 + sy, 10 + wx, 16 + wx, furLight);
   for (let y = 10; y <= 19; y++) {
     const x1 = y >= 17 ? 5 : 6;
     const x2 = y >= 17 ? 22 : 21;
-    buf.span(y + shiftY, x1 + wx, x2 + wx, fur);
-    buf.px(x1 + wx, y + shiftY, furEdge);
-    buf.px(x2 + wx, y + shiftY, furEdge);
+    buf.span(y + sy, x1 + wx, x2 + wx, fur);
+    buf.px(x1 + wx, y + sy, furEdge);
+    buf.px(x2 + wx, y + sy, furEdge);
   }
-  buf.span(10 + shiftY, 10 + wx, 14 + wx, furLight);
-  buf.span(19 + shiftY, 6 + wx, 21 + wx, furShade);
-  buf.span(20 + shiftY, 6 + wx, 21 + wx, furEdge);
+  buf.span(10 + sy, 10 + wx, 14 + wx, furLight);
+  buf.span(19 + sy, 6 + wx, 21 + wx, furShade);
+  buf.span(20 + sy, 6 + wx, 21 + wx, furEdge);
 
-  // Subtle crimson forehead mark
-  buf.span(10 + shiftY, 13 + wx, 14 + wx, '#6D3540');
+  // Crimson forehead tuft + crisp X-bandage
+  buf.span(10 + sy, 13 + wx, 14 + wx, '#803542');
+  buf.px(16 + wx, 9 + sy, bandage);
+  buf.px(19 + wx, 9 + sy, bandage);
+  buf.span(10 + sy, 17 + wx, 18 + wx, bandage);
+  buf.px(16 + wx, 11 + sy, '#DCE1EC');
+  buf.px(19 + wx, 11 + sy, '#DCE1EC');
+  buf.span(12 + sy, 17 + wx, 19 + wx, bandage);
 
-  // Signature white crisscross bandage on right temple
-  buf.span(9 + shiftY, 16 + wx, 18 + wx, bandage);
-  buf.span(10 + shiftY, 15 + wx, 19 + wx, bandage);
-  buf.span(11 + shiftY, 16 + wx, 19 + wx, '#DCE1EC');
-  buf.span(12 + shiftY, 17 + wx, 19 + wx, bandage);
-  buf.px(16 + wx, 11 + shiftY, bandage);
-
-  // Raised paws on cheer
   if (pose === 'cheer') {
-    buf.rect(3 + wx, 17 + shiftY, 3, 3, furLight);
-    buf.px(3 + wx, 17 + shiftY, furEdge);
-    buf.rect(22 + wx, 17 + shiftY, 3, 3, furLight);
-    buf.px(24 + wx, 17 + shiftY, furEdge);
+    buf.rect(3 + wx, 17 + sy, 3, 3, furLight);
+    buf.rect(22 + wx, 17 + sy, 3, 3, furLight);
   }
 
-  // 2x3 three-tone glowing crimson eyes (x=9..10 & 17..18, y=13..15)
+  // Glowing crimson vertical-slit eyes
   if (pose === 'blink') {
-    buf.span(15 + shiftY, 9 + wx, 11 + wx, p.eyeDark);
-    buf.span(15 + shiftY, 16 + wx, 18 + wx, p.eyeDark);
+    buf.span(15 + sy, 9 + wx, 11 + wx, p.eyeDark);
+    buf.span(15 + sy, 16 + wx, 18 + wx, p.eyeDark);
   } else if (pose === 'cheer') {
-    buf.px(9 + wx, 15 + shiftY, '#FF7D85');
-    buf.px(10 + wx, 14 + shiftY, '#FF7D85');
-    buf.px(11 + wx, 15 + shiftY, '#FF7D85');
-    buf.px(16 + wx, 15 + shiftY, '#FF7D85');
-    buf.px(17 + wx, 14 + shiftY, '#FF7D85');
-    buf.px(18 + wx, 15 + shiftY, '#FF7D85');
+    buf.px(9 + wx, 15 + sy, '#FF8088');
+    buf.px(10 + wx, 14 + sy, '#FF8088');
+    buf.px(11 + wx, 15 + sy, '#FF8088');
+    buf.px(16 + wx, 15 + sy, '#FF8088');
+    buf.px(17 + wx, 14 + sy, '#FF8088');
+    buf.px(18 + wx, 15 + sy, '#FF8088');
   } else {
-    // Left 2x3 gradient eye
-    buf.span(13 + shiftY, 9 + wx, 10 + wx, p.eyeDark);
-    buf.px(9 + wx, 14 + shiftY, c.eye);
-    buf.px(10 + wx, 14 + shiftY, '#2F212B');
-    buf.px(9 + wx, 15 + shiftY, p.eyeGlow);
-    buf.px(10 + wx, 15 + shiftY, '#FFCFD2');
-    // Right 2x3 gradient eye
-    buf.span(13 + shiftY, 17 + wx, 18 + wx, p.eyeDark);
-    buf.px(17 + wx, 14 + shiftY, '#2F212B');
-    buf.px(18 + wx, 14 + shiftY, c.eye);
-    buf.px(17 + wx, 15 + shiftY, '#FFCFD2');
-    buf.px(18 + wx, 15 + shiftY, p.eyeGlow);
+    buf.span(13 + sy, 9 + wx, 10 + wx, '#9E2A38');
+    buf.px(9 + wx, 14 + sy, c.eye);
+    buf.px(10 + wx, 14 + sy, '#2F212B');
+    buf.px(9 + wx, 15 + sy, '#FF9DA2');
+    buf.px(10 + wx, 15 + sy, '#FFE0E2');
+
+    buf.span(13 + sy, 17 + wx, 18 + wx, '#9E2A38');
+    buf.px(17 + wx, 14 + sy, '#2F212B');
+    buf.px(18 + wx, 14 + sy, c.eye);
+    buf.px(17 + wx, 15 + sy, '#FFE0E2');
+    buf.px(18 + wx, 15 + sy, '#FF9DA2');
   }
 
-  // Soft blush & :3 cat mouth
-  buf.span(16 + shiftY, 7 + wx, 8 + wx, p.blush);
-  buf.span(16 + shiftY, 19 + wx, 20 + wx, p.blush);
-  buf.px(12 + wx, 17 + shiftY, '#F5D2D6');
-  buf.px(15 + wx, 17 + shiftY, '#F5D2D6');
-  buf.span(17 + shiftY, 13 + wx, 14 + wx, '#D87E86');
+  buf.span(16 + sy, 7 + wx, 8 + wx, p.blush);
+  buf.span(16 + sy, 19 + wx, 20 + wx, p.blush);
+  buf.px(12 + wx, 17 + sy, '#F5D2D6');
+  buf.px(15 + wx, 17 + sy, '#F5D2D6');
+  buf.span(17 + sy, 13 + wx, 14 + wx, '#D87E86');
 
-  // Tiny crimson-gold bow + scalloped pleated wrapper (y=20..30)
-  const wShift = pose === 'walkL' ? -1 : pose === 'walkR' ? 1 : 0;
-  for (let x = 5; x <= 22; x++) {
-    buf.px(x + wShift, 20, x % 3 === 0 ? gold : '#F5D88A');
-  }
-  buf.rect(13 + wShift, 20, 2, 2, gold);
-  buf.px(11 + wShift, 20, '#E34E5E');
-  buf.px(16 + wShift, 20, '#E34E5E');
+  // Crimson & gold pleated cupcake wrapper
+  const ws = pose === 'walkL' ? -1 : pose === 'walkR' ? 1 : 0;
+  for (let x = 5; x <= 22; x++) buf.px(x + ws, 20, x % 3 === 0 ? gold : '#F5D88A');
+  buf.rect(13 + ws, 20, 2, 2, gold);
+  buf.px(11 + ws, 20, '#E34E5E');
+  buf.px(16 + ws, 20, '#E34E5E');
 
   for (let y = 21; y <= 29; y++) {
     const inset = Math.floor((y - 21) / 3);
     const x1 = 5 + inset;
     const x2 = 22 - inset;
     for (let x = x1; x <= x2; x++) {
-      const pleat = (x + inset) % 3 === 0;
-      const col = x === x1 || x === x2 ? '#6E1E2B' : y >= 28 ? wrapB : pleat ? '#C2394A' : wrapA;
-      buf.px(x + wShift, y, col);
+      const col = x === x1 || x === x2 ? '#6E1E2B' : y >= 28 ? c.topShade : (x + inset) % 3 === 0 ? '#C2394A' : c.top;
+      buf.px(x + ws, y, col);
     }
-    if (y === 25) {
-      for (let x = x1 + 1; x < x2; x += 3) buf.px(x + wShift, y, gold);
-    }
+    if (y === 25) for (let x = x1 + 1; x < x2; x += 3) buf.px(x + ws, y, gold);
   }
-  buf.span(30, 8 + wShift, 19 + wShift, '#6B1C28');
-  // Curled cat tail peeking on right
-  buf.rect(22 + wx, 15 + shiftY, 2, 2, fur);
-  buf.px(23 + wx, 14 + shiftY, earRed);
+  buf.span(30, 8 + ws, 19 + ws, '#6B1C28');
+  buf.rect(22 + wx, 15 + sy, 2, 2, fur);
+  buf.px(23 + wx, 14 + sy, earRed);
 }
 
 function drawEous(buf: PixelBuf, c: SpriteColors, pose: SpritePose): void {
   const p = getPalette(c);
   const body = c.top;
   const bodyLight = c.hairLight;
-  const bodyShade = c.topShade;
   const bodyEdge = p.topEdge;
-  const earInner = c.hair;
   const scarf = c.accent;
   const scarfShade = c.hatShade || '#B8323B';
   const belly = c.trim;
-  const visor = '#272E42';
   const b = pose === 'cheer' ? -1 : 0;
 
-  // Tall rounded Bangboo ears (y=2..11)
+  // Tall rounded Bangboo ears
   buf.span(2 + b, 9, 11, bodyEdge);
   for (let y = 3; y <= 10; y++) {
     buf.span(y + b, 8, 12, body);
     buf.px(8, y + b, bodyEdge);
     buf.px(12, y + b, bodyEdge);
-    buf.span(y + b, 9, 11, earInner);
+    buf.span(y + b, 9, 11, c.hair);
   }
-  buf.px(10, 4 + b, '#858FA6');
+  buf.px(10, 4 + b, '#8F99B0');
 
   buf.span(2 + b, 16, 18, bodyEdge);
   for (let y = 3; y <= 10; y++) {
     buf.span(y + b, 15, 19, body);
     buf.px(15, y + b, bodyEdge);
     buf.px(19, y + b, bodyEdge);
-    buf.span(y + b, 16, 18, earInner);
+    buf.span(y + b, 16, 18, c.hair);
   }
-  buf.px(17, 4 + b, '#858FA6');
+  buf.px(17, 4 + b, '#8F99B0');
 
-  // Plump capsule head (y=9..19)
+  // Plump head & visor
   buf.span(9 + b, 9, 18, bodyEdge);
   buf.span(10 + b, 7, 20, bodyLight);
-  buf.px(7, 10 + b, bodyEdge);
-  buf.px(20, 10 + b, bodyEdge);
   for (let y = 11; y <= 18; y++) {
     buf.span(y + b, 6, 21, body);
     buf.px(6, y + b, bodyEdge);
     buf.px(21, y + b, bodyEdge);
     buf.px(7, y + b, bodyLight);
   }
-  buf.span(19 + b, 7, 20, bodyShade);
+  buf.span(19 + b, 7, 20, c.topShade);
 
-  // Dark glossy visor (y=12..17)
   buf.span(12 + b, 9, 18, '#364059');
-  for (let y = 13; y <= 17; y++) buf.span(y + b, 8, 19, visor);
+  for (let y = 13; y <= 17; y++) buf.span(y + b, 8, 19, '#272E42');
   buf.span(12 + b, 10, 12, '#4C597A');
 
-  // Glowing 2x3 amber-gold LED eyes
   if (pose === 'blink') {
     buf.span(15 + b, 10, 12, c.eye);
     buf.span(15 + b, 15, 17, c.eye);
@@ -447,15 +385,15 @@ function drawEous(buf: PixelBuf, c: SpriteColors, pose: SpritePose): void {
     buf.px(17, 16 + b, '#DE9F2F');
   }
 
-  // Scarlet knotted scarf + fluttering right tail (y=19..24)
+  // Scarlet scarf + fluttering tail
   buf.span(19 + b, 7, 20, scarf);
   buf.span(20 + b, 7, 20, scarfShade);
-  buf.span(19 + b, 11, 16, '#FF756E');
+  buf.span(19 + b, 11, 16, '#FF7A73');
   const tailX = pose === 'walkL' ? 1 : 0;
   buf.rect(18 + tailX, 20 + b, 3, 4, scarf);
   buf.span(24 + b, 18 + tailX, 20 + tailX, scarfShade);
 
-  // Plump Bangboo torso with white belly badge (y=21..27)
+  // Belly with "01" badge
   for (let y = 21; y <= 26; y++) {
     buf.span(y, 8, 19, body);
     buf.px(8, y, bodyEdge);
@@ -463,36 +401,32 @@ function drawEous(buf: PixelBuf, c: SpriteColors, pose: SpritePose): void {
   }
   buf.rect(10, 22, 8, 4, belly);
   buf.span(26, 11, 16, '#DCE2EC');
-  // Micro "01" stripe
-  buf.rect(12, 23, 1, 2, '#3D4761');
-  buf.rect(15, 23, 1, 2, '#F27D3B');
+  buf.rect(11, 23, 2, 3, '#3D4761');
+  buf.px(12, 24, belly);
+  buf.rect(15, 23, 1, 3, '#F27D3B');
 
-  // Stubby side arms
   if (pose === 'cheer') {
     buf.rect(5, 17, 3, 4, bodyLight);
     buf.rect(20, 17, 3, 4, bodyLight);
   } else {
-    const lOff = pose === 'walkL' ? -1 : pose === 'walkR' ? 1 : 0;
-    const rOff = -lOff;
-    buf.rect(5, 21 + lOff, 3, 4, body);
-    buf.px(5, 21 + lOff, bodyEdge);
-    buf.rect(20, 21 + rOff, 3, 4, body);
-    buf.px(22, 21 + rOff, bodyEdge);
+    const lo = pose === 'walkL' ? -1 : pose === 'walkR' ? 1 : 0;
+    buf.rect(5, 21 + lo, 3, 4, body);
+    buf.px(5, 21 + lo, bodyEdge);
+    buf.rect(20, 21 - lo, 3, 4, body);
+    buf.px(22, 21 - lo, bodyEdge);
   }
 
-  // Tiny 3px boots (y=27..30)
-  const lLift = pose === 'walkL' ? -2 : 0;
-  const rLift = pose === 'walkR' ? -2 : 0;
-  buf.rect(10, 27 + lLift, 3, 3, body);
-  buf.span(30 + lLift, 10, 12, bodyEdge);
-  buf.span(28 + lLift, 10, 12, '#57617A');
-
-  buf.rect(15, 27 + rLift, 3, 3, body);
-  buf.span(30 + rLift, 15, 17, bodyEdge);
-  buf.span(28 + rLift, 15, 17, '#57617A');
+  const ll = pose === 'walkL' ? -2 : 0;
+  const rl = pose === 'walkR' ? -2 : 0;
+  buf.rect(10, 27 + ll, 3, 3, body);
+  buf.span(30 + ll, 10, 12, bodyEdge);
+  buf.span(28 + ll, 10, 12, '#57617A');
+  buf.rect(15, 27 + rl, 3, 3, body);
+  buf.span(30 + rl, 15, 17, bodyEdge);
+  buf.span(28 + rl, 15, 17, '#57617A');
 }
 
-// ---------- Standard 28x32 Big-Head Fluffy Chibi ----------
+// ---------- Standard 28x32 Chibi Layers ----------
 
 function drawBackHair(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getPalette>): void {
   const c = spec.colors;
@@ -509,11 +443,10 @@ function drawBackHair(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getP
         buf.px(5, y, he);
         buf.px(22, y, he);
       }
-      // Subtle asymmetric back tufts like Wriothesley / Kinich
-      buf.px(4, 12, he);
-      buf.px(4, 13, h);
-      buf.px(23, 11, he);
-      buf.px(23, 13, he);
+      if (spec.headShape === 'spiky') {
+        buf.px(4, 12, he);
+        buf.px(23, 11, he);
+      }
       break;
 
     case 'bob':
@@ -527,8 +460,6 @@ function drawBackHair(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getP
       }
       buf.span(21, 5, 9, ht);
       buf.span(21, 18, 22, ht);
-      buf.px(4, 19, he);
-      buf.px(23, 19, he);
       buf.px(6, 22, he);
       buf.px(21, 22, he);
       break;
@@ -546,7 +477,6 @@ function drawBackHair(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getP
           buf.px(x2 - 1, y, hl);
         }
       }
-      // Soft wispy flowing bottom tips
       buf.span(29, 3, 7, ht);
       buf.span(29, 20, 24, ht);
       buf.px(3, 29, he);
@@ -573,7 +503,6 @@ function drawBackHair(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getP
         buf.px(rx + 3, y, he);
         buf.px(rx + 1, y, y >= 24 ? ht : hl);
       }
-      // Tail ties
       buf.rect(5, 13, 2, 2, c.accent);
       buf.rect(21, 13, 2, 2, c.accent);
       break;
@@ -616,16 +545,16 @@ function drawBackHair(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getP
     case 'spikyFlame':
       for (let y = 8; y <= 28; y++) {
         const spike = y % 3 === 0 ? 1 : 0;
-        const x1 = (y >= 19 ? 3 : 4) - spike;
-        const x2 = (y >= 19 ? 24 : 23) + spike;
-        buf.span(y, x1, x2, y >= 23 ? ht : h);
-        buf.px(x1, y, y >= 23 ? ht : he);
-        buf.px(x2, y, y >= 23 ? ht : he);
+        const x1 = (y >= 19 ? 2 : 4) - spike;
+        const x2 = (y >= 19 ? 25 : 23) + spike;
+        buf.span(y, x1, x2, y >= 24 ? '#FFD052' : y >= 19 ? '#F57A32' : h);
+        buf.px(x1, y, y >= 21 ? '#FF8F38' : he);
+        buf.px(x2, y, y >= 21 ? '#FF8F38' : he);
       }
-      buf.span(29, 3, 8, ht);
-      buf.span(29, 19, 24, ht);
-      buf.px(4, 30, ht);
-      buf.px(23, 30, ht);
+      buf.span(29, 2, 8, '#FFD052');
+      buf.span(29, 19, 25, '#FFD052');
+      buf.px(4, 30, '#FFD052');
+      buf.px(23, 30, '#FFD052');
       break;
 
     case 'lionMane':
@@ -664,21 +593,33 @@ function drawBackHair(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getP
   }
 }
 
-function drawBoots(buf: PixelBuf, c: SpriteColors, pose: SpritePose): void {
-  const lLift = pose === 'walkL' ? -2 : 0;
-  const rLift = pose === 'walkR' ? -2 : 0;
+function drawBoots(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: ReturnType<typeof getPalette>): void {
+  const c = spec.colors;
+  const ll = pose === 'walkL' ? -2 : 0;
+  const rl = pose === 'walkR' ? -2 : 0;
+
+  if (spec.barefoot) {
+    // Delicate barefoot feet with ribbon/gold anklet (Nahida / Columbina)
+    buf.rect(10, 27 + ll, 3, 2, p.skin);
+    buf.span(27 + ll, 10, 12, c.trim);
+    buf.span(29 + ll, 10, 12, p.skinShade);
+
+    buf.rect(15, 27 + rl, 3, 2, p.skin);
+    buf.span(27 + rl, 15, 17, c.trim);
+    buf.span(29 + rl, 15, 17, p.skinShade);
+    return;
+  }
+
   const shoeEdge = shadeColor(c.shoeShade, 0.72, 10);
+  buf.rect(10, 27 + ll, 3, 3, c.shoe);
+  buf.span(27 + ll, 10, 12, c.trim);
+  buf.span(30 + ll, 10, 12, shoeEdge);
+  buf.px(10, 28 + ll, c.shoeShade);
 
-  // Compact 3px boots with 2px center gap (matches Wriothesley / Arlecchino / Kinich / Ororon!)
-  buf.rect(10, 27 + lLift, 3, 3, c.shoe);
-  buf.span(27 + lLift, 10, 12, c.trim); // bright cuff/strap accent
-  buf.span(30 + lLift, 10, 12, shoeEdge);
-  buf.px(10, 28 + lLift, c.shoeShade);
-
-  buf.rect(15, 27 + rLift, 3, 3, c.shoe);
-  buf.span(27 + rLift, 15, 17, c.trim);
-  buf.span(30 + rLift, 15, 17, shoeEdge);
-  buf.px(17, 28 + rLift, c.shoeShade);
+  buf.rect(15, 27 + rl, 3, 3, c.shoe);
+  buf.span(27 + rl, 15, 17, c.trim);
+  buf.span(30 + rl, 15, 17, shoeEdge);
+  buf.px(17, 28 + rl, c.shoeShade);
 }
 
 function drawTorsoAndCape(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof getPalette>): void {
@@ -688,7 +629,6 @@ function drawTorsoAndCape(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof 
 
   switch (spec.outfit) {
     case 'coatTails':
-      // Dramatic flared coat edges (matching Wriothesley / Arlecchino / Ororon capes!)
       for (let y = 21; y <= 27; y++) {
         const f = y >= 24 ? 1 : 0;
         buf.span(y, 6 - f, 8, c.topShade);
@@ -698,12 +638,11 @@ function drawTorsoAndCape(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof 
       }
       buf.span(28, 5, 7, te);
       buf.span(28, 20, 22, te);
-      // Crisp tailored core
       buf.rect(9, 20, 10, 4, c.top);
       buf.span(20, 10, 17, c.trim);
-      buf.rect(13, 21, 2, 4, c.accent); // scarf / tie / cravat
+      buf.rect(13, 21, 2, 4, c.accent);
       buf.span(24, 9, 18, be);
-      buf.span(24, 12, 15, c.trim); // belt buckle
+      buf.span(24, 12, 15, c.trim);
       buf.rect(9, 25, 10, 2, c.bottom);
       buf.px(13, 26, c.bottomShade);
       buf.px(14, 26, c.bottomShade);
@@ -712,7 +651,6 @@ function drawTorsoAndCape(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof 
       break;
 
     case 'kimonoHaori':
-      // Draped wide kimono / haori + obi sash + pleated hakama
       for (let y = 21; y <= 27; y++) {
         const f = y >= 24 ? 1 : 0;
         buf.span(y, 6 - f, 8, c.top);
@@ -725,7 +663,7 @@ function drawTorsoAndCape(buf: PixelBuf, spec: SpriteSpec, p: ReturnType<typeof 
       buf.px(12, 21, c.trim);
       buf.px(15, 21, c.trim);
       buf.span(22, 13, 14, c.trim);
-      buf.span(23, 8, 19, c.accent); // obi sash
+      buf.span(23, 8, 19, c.accent);
       buf.span(24, 8, 19, be);
       buf.rect(12, 23, 4, 2, c.trim);
       buf.rect(8, 25, 12, 2, c.bottom);
@@ -808,92 +746,13 @@ function drawArms(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: ReturnTy
     buf.rect(20, 17, 2, 2, p.skin);
     return;
   }
-  const lOff = pose === 'walkL' ? 1 : pose === 'walkR' ? -1 : 0;
-  const rOff = -lOff;
-  // Stubby cute arms hugging torso sides with 2x1 skin hands
-  buf.rect(7, 21 + lOff, 2, 3, c.top);
-  buf.px(7, 21 + lOff, p.topEdge);
-  buf.span(24 + lOff, 7, 8, p.skin);
-
-  buf.rect(19, 21 + rOff, 2, 3, c.top);
-  buf.px(20, 21 + rOff, p.topEdge);
-  buf.span(24 + rOff, 19, 20, p.skin);
-}
-
-function drawExtraAccents(buf: PixelBuf, spec: SpriteSpec): void {
-  switch (spec.extraAccent) {
-    case 'hutaoTails':
-      buf.span(22, 13, 14, '#F5C96B');
-      buf.px(7, 26, '#E04D48');
-      buf.px(20, 26, '#E04D48');
-      break;
-    case 'zhongliTie':
-      buf.rect(13, 21, 2, 4, '#E0A83C');
-      buf.px(13, 23, '#FFE39E');
-      break;
-    case 'anastasyaGem':
-      buf.rect(13, 21, 2, 2, '#F7B44A');
-      buf.px(13, 21, '#FFF0B8');
-      break;
-    case 'bladeBandage':
-      buf.px(10, 21, '#EDEFF5');
-      buf.px(11, 22, '#EDEFF5');
-      buf.px(12, 23, '#EDEFF5');
-      buf.px(16, 22, '#DE454F');
-      break;
-    case 'marchCamera':
-      buf.rect(11, 22, 6, 3, '#394154');
-      buf.rect(13, 22, 2, 2, '#7ED4F5');
-      buf.px(16, 22, '#F7B5CD');
-      break;
-    case 'danhengCloud':
-      buf.span(21, 14, 17, '#5BC8B7');
-      buf.px(15, 22, '#A7F0E3');
-      break;
-    case 'caelusTicket':
-      buf.rect(15, 21, 2, 2, '#E8C46B');
-      break;
-    case 'sandroneGear':
-      buf.rect(12, 22, 4, 2, '#E4B85A');
-      buf.px(13, 23, '#7C5A26');
-      break;
-    case 'furinaBow':
-      buf.rect(12, 21, 4, 2, '#4A8CF5');
-      buf.px(13, 21, '#A8D8FF');
-      break;
-    case 'columbinaVeil':
-      buf.rect(5, 20, 2, 8, '#EDEAF4');
-      buf.rect(21, 20, 2, 8, '#EDEAF4');
-      break;
-    case 'lindverneFlame':
-      buf.rect(13, 21, 2, 3, '#FF8A38');
-      buf.px(13, 21, '#FFD26A');
-      break;
-    case 'jingyuanPauldrons':
-      buf.rect(7, 20, 3, 2, '#E8BD5A');
-      buf.rect(18, 20, 3, 2, '#E8BD5A');
-      buf.span(21, 13, 14, '#E24E42');
-      break;
-    case 'wiseZip':
-      buf.rect(13, 21, 2, 4, '#FF903B');
-      break;
-    case 'zhuyuanTabs':
-      buf.px(10, 22, '#F58A42');
-      buf.px(17, 22, '#F58A42');
-      buf.px(10, 25, '#6AD6DE');
-      buf.px(17, 25, '#6AD6DE');
-      break;
-    case 'ariaStreak':
-      buf.rect(6, 11, 2, 7, '#5CE1DE');
-      buf.rect(20, 12, 1, 6, '#5CE1DE');
-      break;
-    case 'nangongyuTips':
-      buf.rect(2, 24, 3, 5, '#FF6E91');
-      buf.span(28, 3, 4, '#FF8FAD');
-      buf.rect(23, 24, 3, 5, '#FF6E91');
-      buf.span(28, 23, 24, '#FF8FAD');
-      break;
-  }
+  const lo = pose === 'walkL' ? 1 : pose === 'walkR' ? -1 : 0;
+  buf.rect(7, 21 + lo, 2, 3, c.top);
+  buf.px(7, 21 + lo, p.topEdge);
+  buf.span(24 + lo, 7, 8, p.skin);
+  buf.rect(19, 21 - lo, 2, 3, c.top);
+  buf.px(20, 21 - lo, p.topEdge);
+  buf.span(24 - lo, 19, 20, p.skin);
 }
 
 function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: ReturnType<typeof getPalette>): void {
@@ -902,15 +761,34 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
   const hs = c.hairShade;
   const hl = c.hairLight;
   const he = p.hairEdge;
+  const shape = spec.headShape || 'fluffy';
 
-  // Warm terracotta neck shadow right under chin (signature detail from user's reference sprites!)
+  // Terracotta neck shadow directly under chin
   buf.span(20, 12, 15, p.neckShade);
 
-  // Big fluffy rounded crown dome (y=4..18, x=4..23) with sel-out hairEdge contour
-  buf.span(4, 10, 17, he);
-  buf.span(5, 8, 19, h);
-  buf.px(7, 5, he);
-  buf.px(20, 5, he);
+  // Twin buns drawn right behind crown (Nangong Yu!)
+  if (shape === 'twinBuns') {
+    buf.rect(5, 3, 4, 4, h);
+    buf.span(2, 6, 7, he);
+    buf.px(5, 3, he);
+    buf.px(5, 4, he);
+    buf.px(6, 4, hl);
+    buf.span(6, 5, 8, '#FF6E91'); // pink ribbon hairband
+
+    buf.rect(19, 3, 4, 4, h);
+    buf.span(2, 20, 21, he);
+    buf.px(22, 3, he);
+    buf.px(22, 4, he);
+    buf.px(21, 4, hl);
+    buf.span(6, 19, 22, '#FF6E91');
+  }
+
+  // Crown dome (adjusted slightly for petite vs full)
+  const topY = shape === 'petite' ? 5 : 4;
+  buf.span(topY, 10, 17, he);
+  buf.span(topY + 1, 8, 19, h);
+  buf.px(7, topY + 1, he);
+  buf.px(20, topY + 1, he);
   buf.span(6, 6, 21, h);
   buf.px(5, 6, he);
   buf.px(22, 6, he);
@@ -928,44 +806,61 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
   buf.px(22, 17, he);
   buf.span(18, 6, 21, hs);
 
-  // Organic asymmetric stray spiky tufts & cowlicks (breaks boxy symmetry like Images 1-4!)
-  buf.px(13, 3, he);
-  buf.px(14, 3, h);
-  buf.px(12, 4, hl);
-  buf.px(3, 10, he);
-  buf.px(3, 11, h);
-  buf.px(2, 12, he);
-  buf.px(24, 9, he);
-  buf.px(24, 10, h);
-  buf.px(24, 13, he);
-  buf.px(25, 13, h);
-  buf.px(3, 15, he);
+  // Character-appropriate crown/side tufts instead of generic spikes on everyone
+  if (shape === 'spiky') {
+    buf.px(13, 3, he);
+    buf.px(14, 3, h);
+    buf.px(12, 4, hl);
+    buf.px(3, 10, he);
+    buf.px(3, 11, h);
+    buf.px(2, 12, he);
+    buf.px(24, 9, he);
+    buf.px(24, 10, h);
+    buf.px(24, 13, he);
+    buf.px(25, 13, h);
+    buf.px(3, 15, he);
+  } else if (shape === 'fluffy') {
+    buf.px(3, 11, he);
+    buf.px(24, 11, he);
+    buf.px(3, 14, he);
+    buf.px(24, 14, he);
+  }
 
-  // Asymmetric glossy diagonal hair highlight streaks
+  // Glossy hair highlight arc
   buf.span(6, 9, 12, hl);
   buf.span(7, 8, 10, hl);
   buf.span(6, 16, 18, hl);
   buf.px(14, 8, hl);
   buf.px(13, 9, hl);
   buf.px(18, 7, hl);
-  buf.px(19, 8, hl);
-  buf.px(6, 11, hl);
 
-  // Soft big round chibi face skin (y=11..19, x=8..19)
+  // Face skin
   buf.span(11, 8, 19, p.skinShade);
-  for (let y = 12; y <= 17; y++) {
-    buf.span(y, 8, 19, p.skin);
-  }
+  for (let y = 12; y <= 17; y++) buf.span(y, 8, 19, p.skin);
   buf.span(18, 9, 18, p.skin);
   buf.span(19, 11, 16, p.skin);
-  // Subtle ear peeks framed softly by brown/shaded hair edge
-  buf.px(7, 15, p.skin);
-  buf.px(20, 15, p.skin);
-  buf.px(7, 16, '#C48A78');
-  buf.px(20, 16, '#C48A78');
 
-  // Soft side-framing hair locks along cheeks (y=11..18)
+  if (spec.elfEars) {
+    // Pointed Fae / Elf ears (Nahida & Anastasya!)
+    buf.span(14, 4, 6, p.skin);
+    buf.span(15, 5, 7, p.skin);
+    buf.px(4, 14, p.skinShade);
+    buf.px(5, 16, '#C48A78');
+
+    buf.span(14, 21, 23, p.skin);
+    buf.span(15, 20, 22, p.skin);
+    buf.px(23, 14, p.skinShade);
+    buf.px(22, 16, '#C48A78');
+  } else {
+    buf.px(7, 15, p.skin);
+    buf.px(20, 15, p.skin);
+    buf.px(7, 16, '#C48A78');
+    buf.px(20, 16, '#C48A78');
+  }
+
+  // Side cheek framing locks
   for (let y = 11; y <= 17; y++) {
+    if (spec.elfEars && (y === 14 || y === 15)) continue;
     buf.px(6, y, y >= 15 ? hs : h);
     buf.px(7, y, y >= 16 ? hs : h);
     buf.px(20, y, y >= 16 ? hs : h);
@@ -976,21 +871,19 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
   buf.px(8, 19, he);
   buf.px(19, 19, he);
 
-  // Layered asymmetric bangs dipping DOWN between the eyes (key detail in Images 1-4!)
+  // Layered bangs
   switch (spec.bangs) {
     case 'himeBlunt':
       buf.span(9, 6, 21, h);
       buf.span(10, 6, 21, h);
       buf.span(11, 6, 21, h);
       buf.span(12, 7, 20, h);
-      // Crisp layered tips over outer brow & center bridge
       buf.span(13, 8, 10, h);
       buf.span(13, 12, 15, h);
       buf.span(13, 17, 19, h);
       buf.span(14, 13, 14, hs);
       buf.px(14, 15, he);
       break;
-
     case 'partedSoft':
       buf.span(9, 6, 21, h);
       buf.span(10, 6, 21, h);
@@ -1001,13 +894,11 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
       buf.px(13, 12, h);
       buf.px(13, 13, hs);
       buf.px(14, 13, h);
-      buf.px(13, 14, he); // dainty center lock dipping between eyes
+      buf.px(13, 14, he);
       buf.px(9, 13, hs);
       buf.px(18, 13, hs);
       break;
-
     case 'spikyBoy':
-      // Messy spiky locks dipping asymmetrically like Wriothesley / Kinich / Ororon!
       buf.span(9, 6, 21, h);
       buf.span(10, 6, 21, h);
       buf.span(11, 6, 21, h);
@@ -1020,7 +911,6 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
       buf.px(9, 13, hs);
       buf.px(19, 13, hs);
       break;
-
     case 'sideSweep':
       buf.span(9, 6, 21, h);
       buf.span(10, 6, 21, h);
@@ -1032,7 +922,6 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
       buf.span(11, 19, 21, h);
       buf.px(20, 12, hs);
       break;
-
     case 'fluffyBob':
       buf.span(9, 6, 21, h);
       buf.span(10, 6, 21, h);
@@ -1048,13 +937,13 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
       break;
   }
 
-  // Soft outer cheek blush pixels
+  // Blush
   buf.px(8, 17, p.blush);
   buf.px(9, 17, p.blush);
   buf.px(18, 17, p.blush);
   buf.px(19, 17, p.blush);
 
-  // Iconic 2x3 three-tone vertical gradient glowing eyes (x=10..11 & 16..17, y=14..16)
+  // Iconic 2x3 vertical gradient glowing eyes (supports dual-tone & hetero!)
   if (pose === 'blink' || (spec.eyeStyle === 'serene' && pose !== 'cheer')) {
     buf.span(16, 10, 11, p.eyeDark);
     buf.span(16, 16, 17, p.eyeDark);
@@ -1069,15 +958,26 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
     buf.px(16, 16, p.eyeDark);
     buf.px(17, 15, p.eyeDark);
     buf.px(18, 16, p.eyeDark);
-  } else {
-    // Left eye (x=10..11, y=14..16)
+  } else if (spec.eyeStyle === 'dual') {
+    // 2-color vertical gradient eyes (March 7th, Firefly, Aventurine!)
     buf.span(14, 10, 11, p.eyeDark);
     buf.px(10, 15, p.eyeDark);
     buf.px(11, 15, c.eye);
     buf.px(10, 16, p.eyeGlow);
     buf.px(11, 16, p.eyeSparkle);
 
-    // Right eye (x=16..17, y=14..16) — heterochromia supported natively!
+    buf.span(14, 16, 17, p.eyeDark);
+    buf.px(16, 15, c.eye);
+    buf.px(17, 15, p.eyeDark);
+    buf.px(16, 16, p.eyeSparkle);
+    buf.px(17, 16, p.eyeGlow);
+  } else {
+    buf.span(14, 10, 11, p.eyeDark);
+    buf.px(10, 15, p.eyeDark);
+    buf.px(11, 15, c.eye);
+    buf.px(10, 16, p.eyeGlow);
+    buf.px(11, 16, p.eyeSparkle);
+
     buf.span(14, 16, 17, p.eyeRightDark);
     buf.px(16, 15, p.eyeRight);
     buf.px(17, 15, p.eyeRightDark);
@@ -1085,7 +985,6 @@ function drawHeadAndFace(buf: PixelBuf, spec: SpriteSpec, pose: SpritePose, p: R
     buf.px(17, 16, p.eyeRightGlow);
   }
 
-  // Signature subtle 2x1 warm peach center dot (no harsh dark mouth line!)
   if (pose === 'cheer') {
     buf.span(18, 13, 14, '#E87E84');
   } else if (spec.mouthStyle === 'cat') {
@@ -1107,7 +1006,6 @@ function drawHeadwear(buf: PixelBuf, spec: SpriteSpec): void {
   switch (spec.headwear) {
     case 'none':
       break;
-
     case 'hutaoHat':
       buf.span(1, 10, 17, he);
       buf.span(2, 8, 19, hm);
@@ -1116,22 +1014,28 @@ function drawHeadwear(buf: PixelBuf, spec: SpriteSpec): void {
       buf.span(5, 5, 22, hm);
       buf.span(6, 4, 23, he);
       buf.rect(13, 3, 2, 2, '#EBC46A');
-      buf.rect(19, 4, 3, 2, '#EA4B4B');
+      // Vivid plum blossom + green leaf + beige talisman strip
+      buf.rect(19, 4, 3, 2, '#EB4A4B');
       buf.px(20, 3, '#FF807A');
       buf.px(20, 5, '#FFE48E');
+      buf.px(18, 5, '#59B873');
+      buf.rect(11, 4, 1, 3, '#EFE2C2');
       break;
-
     case 'furinaTopHat':
-      buf.span(0, 11, 16, he);
-      buf.span(1, 10, 17, hm);
-      buf.span(2, 10, 17, hm);
-      buf.span(3, 10, 17, '#5BA8FF');
-      buf.span(4, 8, 19, hs);
-      buf.rect(16, 3, 2, 2, '#B0E6FF');
+      // Tilted chic Fontaine mini top hat perched jauntily on LEFT
+      buf.span(0, 6, 11, he);
+      buf.span(1, 5, 12, hm);
+      buf.span(2, 5, 12, hm);
+      buf.span(3, 5, 12, '#62B0FF');
+      buf.span(4, 4, 13, hs);
+      buf.rect(10, 2, 2, 2, '#BCEBFF');
+      // Curving tall white ahoge on RIGHT
+      buf.px(16, 2, '#FFFFFF');
+      buf.px(17, 1, '#FFFFFF');
+      buf.px(18, 2, '#B6CBEB');
+      buf.px(15, 3, '#EEF2FA');
       break;
-
     case 'foxEars':
-      // Tall pointed fluffy ears (like Wriothesley / Miyabi!)
       buf.px(8, 0, he);
       buf.span(1, 7, 9, hm);
       buf.span(2, 7, 10, hm);
@@ -1152,102 +1056,107 @@ function drawHeadwear(buf: PixelBuf, spec: SpriteSpec): void {
       buf.span(3, 18, 20, ha);
       buf.span(4, 18, 20, ha);
       break;
-
     case 'kokoshnik':
       buf.span(0, 13, 14, '#FFFFFF');
-      buf.span(1, 10, 17, ha);
-      buf.span(2, 8, 19, hm);
+      buf.span(1, 10, 17, '#A6E0FF');
+      buf.span(2, 7, 20, hm);
       buf.span(2, 13, 14, '#FFFFFF');
-      buf.span(3, 6, 21, hm);
-      buf.px(9, 3, '#A8E5FF');
-      buf.px(18, 3, '#A8E5FF');
+      buf.span(3, 5, 22, hm);
+      buf.px(8, 3, '#D8F3FF');
+      buf.px(19, 3, '#D8F3FF');
       buf.span(4, 5, 22, hs);
-      buf.span(4, 11, 16, ha);
+      buf.span(4, 11, 16, '#E8F7FF');
       buf.span(5, 6, 21, '#C7EAFF');
       break;
-
     case 'paimonCrown':
-      buf.span(1, 10, 17, '#F7D06B');
-      buf.span(2, 9, 18, '#E3B245');
-      buf.px(13, 0, '#FFF1AE');
-      buf.px(14, 0, '#FFF1AE');
-      buf.span(3, 11, 16, '#B88924');
+      // Hollow floating rose-gold crown-halo
+      buf.span(0, 11, 16, '#F5C469');
+      buf.px(10, 1, '#E0A442');
+      buf.px(17, 1, '#E0A442');
+      buf.span(2, 11, 16, '#F7D06B');
+      buf.px(13, 0, '#FFF1B8');
       break;
-
     case 'sandroneBonnet':
-      buf.span(1, 9, 18, hm);
-      buf.span(2, 7, 20, hm);
-      buf.span(3, 6, 21, ha);
-      buf.span(4, 5, 22, hm);
-      buf.rect(6, 4, 2, 2, '#E8B85A');
-      buf.rect(20, 4, 2, 2, '#E8B85A');
+      // White-lace & gold Victorian doll bonnet with crimson lacing + black side bows
+      buf.span(1, 9, 18, '#FAF6F0');
+      buf.span(2, 7, 20, '#F0EAE0');
+      buf.span(3, 5, 22, '#FAF6F0');
+      buf.span(4, 5, 22, '#C83A44');
+      buf.span(5, 6, 21, '#3B3642');
+      buf.rect(4, 4, 2, 3, '#3B3642');
+      buf.rect(22, 4, 2, 3, '#3B3642');
+      buf.px(5, 5, '#E4B85A');
+      buf.px(22, 5, '#E4B85A');
       break;
-
     case 'columbinaWings':
-      buf.span(4, 3, 7, '#F4F1FA');
-      buf.span(5, 2, 8, '#FFFFFF');
-      buf.span(6, 3, 8, '#DCD6EA');
-      buf.span(4, 20, 24, '#F4F1FA');
-      buf.span(5, 19, 25, '#FFFFFF');
-      buf.span(6, 19, 24, '#DCD6EA');
+      // White six-wing dove-feather ribbons fanning behind head
+      buf.span(3, 3, 6, '#FFFFFF');
+      buf.span(4, 2, 7, '#F4F1FA');
+      buf.span(5, 1, 7, '#DCD6EA');
+      buf.span(6, 2, 7, '#FFFFFF');
+      buf.span(3, 21, 24, '#FFFFFF');
+      buf.span(4, 20, 25, '#F4F1FA');
+      buf.span(5, 20, 26, '#DCD6EA');
+      buf.span(6, 20, 25, '#FFFFFF');
       buf.span(6, 10, 17, '#EDEAF4');
-      buf.span(7, 11, 16, '#CFC8DF');
       break;
-
     case 'mavuikaShades':
       buf.span(5, 8, 19, '#F5B841');
-      buf.rect(8, 6, 5, 2, '#3D2F3B');
-      buf.rect(15, 6, 5, 2, '#3D2F3B');
+      buf.rect(8, 6, 5, 2, '#5C2228');
+      buf.rect(15, 6, 5, 2, '#5C2228');
+      buf.px(9, 6, '#FF683B');
+      buf.px(16, 6, '#FF683B');
       buf.span(6, 13, 14, '#F5B841');
       break;
-
     case 'raidenPin':
-      buf.rect(19, 5, 4, 3, '#A985F5');
-      buf.px(20, 4, '#DFCCFF');
-      buf.px(20, 6, '#FFE18E');
-      buf.rect(21, 8, 1, 3, '#6F54B8');
+      buf.rect(19, 4, 5, 4, '#A985F5');
+      buf.px(20, 3, '#DFCCFF');
+      buf.px(21, 5, '#FFE18E');
+      buf.rect(22, 8, 1, 4, '#7E5BC9');
       break;
-
     case 'nahidaLeaf':
-      buf.px(13, 1, '#6BD68C');
-      buf.span(2, 12, 15, '#82E6A0');
+      buf.px(13, 0, '#59C77F');
+      buf.span(1, 12, 15, '#82E6A0');
+      buf.px(12, 2, '#59C77F');
       buf.px(13, 3, '#46A665');
-      buf.rect(9, 4, 3, 2, '#82E6A0');
+      buf.rect(8, 4, 3, 2, '#82E6A0');
       break;
-
     case 'robinWings':
-      buf.span(1, 10, 17, '#F7DC8C');
-      buf.px(9, 2, '#E0B956');
-      buf.px(18, 2, '#E0B956');
-      buf.span(10, 3, 5, '#F5F2FC');
-      buf.span(11, 3, 6, '#DFD8F2');
-      buf.span(10, 22, 24, '#F5F2FC');
-      buf.span(11, 21, 24, '#DFD8F2');
+      // Vivid golden double-ring halo + prominent white ear wings
+      buf.span(0, 10, 17, '#D9A02E');
+      buf.span(1, 9, 18, '#FCE18A');
+      buf.span(2, 10, 17, '#D9A02E');
+      buf.span(10, 2, 5, '#FFFFFF');
+      buf.span(11, 2, 6, '#DFD8F2');
+      buf.span(12, 3, 6, '#F5F2FC');
+      buf.span(10, 22, 25, '#FFFFFF');
+      buf.span(11, 21, 25, '#DFD8F2');
+      buf.span(12, 21, 24, '#F5F2FC');
       break;
-
     case 'aventurineHat':
-      buf.span(1, 9, 18, hm);
-      buf.span(2, 8, 19, hm);
-      buf.span(3, 8, 19, ha);
-      buf.span(4, 5, 22, hs);
-      buf.span(5, 5, 22, hm);
-      buf.px(19, 2, '#F4C96B');
+      buf.span(1, 8, 19, he);
+      buf.span(2, 7, 20, hm);
+      buf.span(3, 7, 20, ha);
+      buf.span(4, 4, 23, hs);
+      buf.span(5, 4, 23, hm);
+      // Flamboyant gold & cyan feather on right
+      buf.px(20, 1, '#5EE2DE');
+      buf.px(21, 2, '#F4C96B');
+      buf.px(20, 2, '#FFE8A3');
       break;
-
     case 'silverwolfVisor':
-      buf.span(5, 7, 20, '#5ECDF5');
-      buf.rect(8, 6, 12, 2, '#3D4866');
-      buf.span(6, 9, 12, '#7EE7FF');
-      buf.span(6, 16, 18, '#F57FB8');
+      // Neon-cyan & hot-pink retro gamer goggles
+      buf.span(5, 7, 20, '#3D4866');
+      buf.rect(8, 6, 5, 2, '#5EE7FF');
+      buf.rect(15, 6, 5, 2, '#FF75C3');
+      buf.span(6, 13, 14, '#7E8AA8');
       break;
-
     case 'jingyuanRibbon':
-      buf.span(3, 12, 15, '#D9433D');
-      buf.span(4, 9, 18, '#D9433D');
+      buf.span(3, 10, 17, '#D9433D');
+      buf.span(4, 8, 19, '#C43630');
       buf.span(4, 13, 14, '#F4CE78');
-      buf.rect(7, 5, 2, 4, '#C43630');
+      buf.rect(6, 5, 2, 5, '#D9433D');
       break;
-
     case 'hornsLong':
       buf.px(4, 0, he);
       buf.span(1, 4, 5, hm);
@@ -1263,7 +1172,6 @@ function drawHeadwear(buf: PixelBuf, spec: SpriteSpec): void {
       buf.span(4, 19, 21, hm);
       buf.px(22, 2, ha);
       break;
-
     case 'hornsSmall':
       buf.px(7, 2, he);
       buf.span(3, 7, 8, hm);
@@ -1272,36 +1180,32 @@ function drawHeadwear(buf: PixelBuf, spec: SpriteSpec): void {
       buf.span(3, 19, 20, hm);
       buf.span(4, 18, 20, hs);
       break;
-
     case 'angelHaloMint':
-      buf.span(0, 9, 18, '#FF9EC2');
-      buf.span(1, 8, 9, '#7AF0CE');
-      buf.span(1, 18, 19, '#7AF0CE');
-      buf.span(2, 9, 18, '#7AF0CE');
-      buf.rect(17, 4, 3, 2, '#FF9EC2');
+      buf.span(0, 9, 18, '#FF8CC2');
+      buf.span(1, 8, 9, '#5CE5C0');
+      buf.span(1, 18, 19, '#5CE5C0');
+      buf.span(2, 9, 18, '#5CE5C0');
+      buf.rect(17, 4, 3, 2, '#FF8CC2');
       break;
-
     case 'angelHaloPink':
-      buf.span(0, 11, 16, '#FFE38C');
-      buf.span(1, 9, 18, '#78F0ED');
-      buf.span(2, 9, 18, '#FF8CC6');
+      buf.span(0, 11, 16, '#FFE07A');
+      buf.span(1, 9, 18, '#5EE0DC');
+      buf.span(2, 9, 18, '#FF82C4');
       break;
-
     case 'angelHaloTeal':
-      buf.span(0, 10, 17, '#5EE2DE');
-      buf.px(8, 1, '#5EE2DE');
-      buf.px(19, 1, '#5EE2DE');
-      buf.span(1, 13, 14, '#FF7DA0');
-      buf.span(2, 9, 18, '#5EE2DE');
+      buf.span(0, 10, 17, '#5ADBD6');
+      buf.px(8, 1, '#5ADBD6');
+      buf.px(19, 1, '#5ADBD6');
+      buf.span(1, 13, 14, '#FF6E96');
+      buf.span(2, 9, 18, '#5ADBD6');
       break;
-
     case 'lumineFlowers':
-      buf.rect(5, 6, 3, 2, '#F7F8FA');
-      buf.rect(4, 7, 2, 2, '#86E0F5');
-      buf.px(6, 7, '#F7D06B');
-      buf.rect(7, 8, 2, 2, '#FFFFFF');
+      // Two bright Inteyvat flowers with sky-blue ribbons on RIGHT temple
+      buf.rect(18, 5, 3, 3, '#FFFFFF');
+      buf.px(19, 6, '#F7D06B');
+      buf.rect(20, 7, 3, 2, '#EBF7FF');
+      buf.rect(21, 9, 2, 2, '#70D2F2');
       break;
-
     case 'ahoge':
       buf.px(13, 1, c.hairLight);
       buf.px(14, 1, c.hairLight);
@@ -1309,40 +1213,375 @@ function drawHeadwear(buf: PixelBuf, spec: SpriteSpec): void {
       buf.px(13, 2, c.hair);
       buf.px(13, 3, c.hair);
       break;
-
     case 'zhuyuanTie':
       buf.rect(17, 4, 3, 2, '#E04B4B');
-      buf.span(7, 8, 9, '#F58A42');
+      buf.span(7, 8, 10, '#F57A32');
+      buf.span(12, 8, 9, '#F57A32');
       break;
-
     case 'astrayaoCrescent':
       buf.px(13, 1, '#F5CE75');
       buf.span(2, 12, 15, '#F5CE75');
       buf.px(11, 3, '#E0A842');
       buf.px(16, 3, '#E0A842');
-      buf.rect(19, 6, 2, 3, '#E04A52');
+      buf.rect(18, 5, 3, 3, '#D9433D');
+      buf.px(19, 6, '#FFE39E');
       break;
-
     case 'belleClips':
-      buf.rect(7, 6, 2, 2, '#FF8F3D');
-      buf.rect(19, 6, 2, 2, '#62D6F5');
+      // Bright red & yellow crossing hairpins
+      buf.rect(7, 6, 3, 2, '#EB4A42');
+      buf.rect(18, 6, 3, 2, '#F7CA4D');
+      buf.px(8, 7, '#F7CA4D');
       break;
-
     case 'fireflyRibbon':
       buf.span(3, 9, 18, '#3B4256');
-      buf.rect(17, 2, 4, 3, '#67DFBE');
-      buf.px(18, 3, '#C4FCEB');
+      buf.rect(16, 2, 5, 3, '#67DFBE');
+      buf.px(18, 3, '#D9FFF2');
+      buf.px(15, 3, '#3B4256');
       break;
-
     case 'kafkaShades':
-      buf.rect(8, 4, 5, 2, '#5C2E45');
-      buf.rect(15, 4, 5, 2, '#5C2E45');
-      buf.span(4, 13, 14, '#E2A3B8');
+      buf.rect(8, 4, 5, 2, '#5C223B');
+      buf.rect(15, 4, 5, 2, '#5C223B');
+      buf.span(4, 13, 14, '#E8A8BF');
+      buf.px(9, 4, '#C45B8E');
+      buf.px(16, 4, '#C45B8E');
       break;
   }
 }
 
-export function composeSpritePixels(spec: SpriteSpec, pose: SpritePose = 'idle'): (string | null)[][] {
+// Handcrafted per-character signature details making all 36 characters instantly recognizable
+function drawCharacterSignature(
+  buf: PixelBuf,
+  id: string,
+  pose: SpritePose,
+  p: ReturnType<typeof getPalette>
+): void {
+  switch (id) {
+    // ---- 原神 (12) ----
+    case 'aether':
+      // Exposed midriff bare skin + flowing white shoulder scarf + gold diamond clasp
+      buf.span(24, 11, 16, p.skin);
+      buf.span(20, 9, 18, '#F5F2EC');
+      buf.rect(13, 21, 2, 2, '#F0C458');
+      buf.px(13, 22, '#6CE0D2'); // teal Anemo accent
+      buf.rect(20, 12, 2, 13, '#E8BC52'); // thick golden side braid
+      buf.px(20, 25, '#6CE0D2');
+      break;
+
+    case 'lumine':
+      // Asymmetric left cheek lock + gold criss-cross dress straps + sky-blue tips
+      buf.rect(6, 17, 2, 4, '#F5E096');
+      buf.px(12, 21, '#E4BC5D');
+      buf.px(15, 21, '#E4BC5D');
+      buf.span(22, 13, 14, '#76D4EA');
+      buf.px(6, 25, '#76D4EA');
+      buf.px(21, 25, '#76D4EA');
+      break;
+
+    case 'paimon':
+      // Starry midnight-blue cape dotted with glowing stars + dark-blue bang clip
+      buf.rect(4, 21, 4, 6, '#2F4478');
+      buf.rect(20, 21, 4, 6, '#2F4478');
+      buf.px(5, 23, '#FFE88A');
+      buf.px(6, 25, '#8CC4FF');
+      buf.px(22, 22, '#FFE88A');
+      buf.px(21, 25, '#FFFFFF');
+      buf.rect(9, 10, 2, 2, '#3D5696');
+      break;
+
+    case 'hutao':
+      // Red mandarin collar + gold chest badge + red coat tails
+      buf.span(20, 11, 16, '#DC4642');
+      buf.span(22, 13, 14, '#F5C96B');
+      buf.px(7, 26, '#DE4B46');
+      buf.px(20, 26, '#DE4B46');
+      break;
+
+    case 'zhongli':
+      // Amber silk necktie + warm gold coat lapels + slim back rattail + tassel earring
+      buf.rect(13, 21, 2, 4, '#E8AA38');
+      buf.px(13, 24, '#FFE39E');
+      buf.px(10, 21, '#E5BC5E');
+      buf.px(17, 21, '#E5BC5E');
+      buf.px(7, 17, '#E8AA38');
+      buf.rect(22, 18, 2, 9, '#5A4138');
+      buf.span(26, 22, 23, '#E89B38');
+      break;
+
+    case 'furina':
+      // Strong cobalt inner hair streaks + royal-blue chest bow
+      buf.rect(6, 13, 1, 6, '#4F8EF5');
+      buf.rect(21, 13, 1, 6, '#4F8EF5');
+      buf.rect(12, 21, 4, 2, '#5BA8FF');
+      buf.px(13, 21, '#DDF4FF');
+      break;
+
+    case 'raiden':
+      // Vermilion braided cord (组纽) + Electro gold crest + thick purple side braid
+      buf.span(23, 11, 16, '#E04D48');
+      buf.px(13, 21, '#F2C96B');
+      buf.rect(20, 16, 2, 11, '#5A468A');
+      buf.px(21, 24, '#A985F5');
+      break;
+
+    case 'nahida':
+      // Left side ponytail + green teardrop gem
+      buf.rect(2, 14, 3, 10, '#E8F2E6');
+      buf.span(23, 2, 4, '#64D48E');
+      buf.rect(3, 14, 2, 2, '#3D9C5F');
+      buf.rect(13, 21, 2, 2, '#59C77F');
+      break;
+
+    case 'columbina':
+      // Iconic white X-shaped lace eye mask over closed eyes + rose-magenta hair highlights + blue crescent gem
+      if (pose !== 'cheer') {
+        buf.span(14, 8, 19, '#F7F5FC');
+        buf.span(16, 8, 19, '#EDEAF4');
+        buf.px(9, 15, '#FFFFFF');
+        buf.px(13, 15, '#FFFFFF');
+        buf.px(14, 15, '#FFFFFF');
+        buf.px(18, 15, '#FFFFFF');
+        buf.px(10, 14, '#CFC7E0');
+        buf.px(12, 14, '#CFC7E0');
+        buf.px(15, 14, '#CFC7E0');
+        buf.px(17, 14, '#CFC7E0');
+        buf.px(11, 15, '#CFC7E0');
+        buf.px(16, 15, '#CFC7E0');
+        buf.px(10, 16, '#CFC7E0');
+        buf.px(12, 16, '#CFC7E0');
+        buf.px(15, 16, '#CFC7E0');
+        buf.px(17, 16, '#CFC7E0');
+      }
+      buf.rect(6, 15, 2, 8, '#D85F94');
+      buf.rect(20, 15, 2, 8, '#D85F94');
+      buf.span(21, 13, 14, '#70B8F5'); // blue crescent chest gem
+      buf.rect(5, 20, 2, 8, '#FFFFFF');
+      buf.rect(21, 20, 2, 8, '#FFFFFF');
+      break;
+
+    case 'sandrone':
+      // Crimson-ruffle dress + black corset with ruby gem + golden clockwork wind-up key!
+      buf.span(26, 7, 20, '#D4424A');
+      buf.rect(11, 21, 6, 3, '#3B3642');
+      buf.px(13, 22, '#E84250');
+      buf.px(14, 22, '#E8B85A');
+      // Wind-up key peeking right behind shoulder
+      buf.rect(22, 20, 3, 1, '#E8C068');
+      buf.rect(24, 18, 2, 5, '#E8C068');
+      buf.px(25, 19, '#B88924');
+      buf.px(25, 21, '#B88924');
+      break;
+
+    case 'mavuika':
+      // Jet-black biker bodysuit with bold vertical gold sun-zipper & fiery shoulders
+      buf.rect(13, 20, 2, 7, '#F5B841');
+      buf.span(20, 9, 11, '#FF6A38');
+      buf.span(20, 16, 18, '#FF6A38');
+      break;
+
+    case 'anastasya':
+      // Royal-blue fur-trimmed mini shoulder cape + single glowing golden-amber chest gem
+      buf.span(20, 7, 20, '#3862AE');
+      buf.span(21, 6, 8, '#FFFFFF');
+      buf.span(21, 19, 21, '#FFFFFF');
+      buf.span(20, 11, 16, '#FFFFFF');
+      buf.rect(13, 21, 2, 2, '#F7B44A');
+      buf.px(13, 21, '#FFF3BE');
+      break;
+
+    // ---- 崩坏：星穹铁道 (12) ----
+    case 'caelus':
+      // Red-gold Express ticket pass & crisp gold cuffs
+      buf.rect(15, 21, 2, 3, '#E8C46B');
+      buf.px(15, 21, '#DE4B46');
+      buf.span(23, 7, 8, '#E8C46B');
+      buf.span(23, 19, 20, '#E8C46B');
+      break;
+
+    case 'stelle':
+      // Black tie & white shirt inside dark Express blazer
+      buf.rect(12, 20, 4, 3, '#F2F4F8');
+      buf.rect(13, 21, 2, 3, '#323642');
+      buf.span(24, 9, 18, '#E8C46B');
+      break;
+
+    case 'march7th':
+      // Dark-blue hair clip + hanging camera on chest
+      buf.rect(18, 9, 3, 2, '#3B4F82');
+      buf.rect(11, 22, 6, 3, '#363E52');
+      buf.rect(13, 22, 2, 2, '#78D4FA');
+      buf.px(16, 22, '#F79AC2');
+      break;
+
+    case 'danheng':
+      // Tiny red eyeliner corner dots + crimson maple tassel earring + jade cloud shoulder guard
+      if (pose !== 'blink' && pose !== 'cheer') {
+        buf.px(9, 15, '#D9433D');
+        buf.px(18, 15, '#D9433D');
+      }
+      buf.rect(6, 17, 1, 3, '#D9433D');
+      buf.span(20, 15, 18, '#5BC8B7');
+      buf.px(16, 21, '#A9F2E4');
+      break;
+
+    case 'firefly':
+      // Cream bolero + bold mint-teal & gold scarf ribbon
+      buf.span(20, 10, 17, '#FAF6F0');
+      buf.rect(12, 21, 4, 3, '#5CCBB8');
+      buf.px(13, 22, '#F5C469');
+      break;
+
+    case 'kafka':
+      // Pure white crisp inner shirt + draped dark burgundy harness & gold brooch
+      buf.rect(11, 20, 6, 4, '#F5F2F2');
+      buf.px(11, 22, '#4A2C3B');
+      buf.px(16, 22, '#4A2C3B');
+      buf.span(21, 13, 14, '#E8B85A');
+      break;
+
+    case 'robin':
+      // Small gold hair music clip + starry chest crest
+      buf.rect(7, 9, 2, 2, '#F2C96B');
+      buf.rect(13, 22, 2, 2, '#F2C96B');
+      buf.px(13, 21, '#82C2F0');
+      break;
+
+    case 'aventurine':
+      // Golden fur collar & dark spade cutout shirt
+      buf.span(20, 9, 18, '#F4CE78');
+      buf.rect(13, 22, 2, 2, '#2B303E');
+      buf.px(13, 21, '#F4CE78');
+      break;
+
+    case 'silverwolf':
+      // High neon-blue tied drill ponytail & hot-pink/cyan hacker jacket trim
+      buf.rect(20, 7, 5, 16, '#C7C6DC');
+      buf.rect(21, 7, 2, 16, '#ECEBF7');
+      buf.span(11, 19, 24, '#5ECDF5');
+      buf.px(9, 23, '#F07CB4');
+      buf.px(18, 23, '#5EE7FF');
+      break;
+
+    case 'blade':
+      // Vivid crimson streaks + blood-red coat lining + prominent white wrist/hand bandages
+      buf.rect(5, 20, 2, 8, '#D93B42');
+      buf.rect(21, 20, 2, 8, '#D93B42');
+      buf.px(10, 21, '#EDEFF5');
+      buf.px(11, 22, '#EDEFF5');
+      buf.px(13, 22, '#E6B85A'); // gold spider-lily clasp
+      buf.rect(7, 23, 2, 2, '#F0F2F7');
+      buf.rect(19, 23, 2, 2, '#F0F2F7');
+      break;
+
+    case 'jingyuan':
+      // Signature mole under left eye + gleaming golden lion pauldrons + scarlet sash lining
+      if (pose !== 'blink' && pose !== 'cheer') buf.px(10, 17, '#826A62');
+      buf.rect(7, 20, 3, 2, '#E8BD5A');
+      buf.rect(18, 20, 3, 2, '#E8BD5A');
+      buf.rect(5, 22, 2, 6, '#D9433D');
+      buf.rect(21, 22, 2, 6, '#D9433D');
+      buf.span(22, 12, 15, '#D9433D');
+      break;
+
+    // ---- 绝区零 (12) ----
+    case 'wise':
+      buf.span(20, 10, 17, '#FF903B');
+      buf.rect(13, 21, 2, 4, '#FF903B');
+      buf.px(12, 22, '#F5F2EC');
+      buf.px(15, 22, '#F5F2EC');
+      break;
+
+    case 'belle':
+      // Striped black-white inner shirt inside tangerine jacket + dangling blue strap
+      buf.rect(12, 21, 4, 3, '#FAF5EB');
+      buf.span(22, 12, 15, '#343A4A');
+      buf.rect(16, 23, 1, 3, '#4C79C7');
+      break;
+
+    case 'miyabi':
+      // Crimson ear bead tie + red-gold chest cord
+      buf.px(9, 5, '#E04B4B');
+      buf.px(18, 5, '#E04B4B');
+      buf.span(22, 12, 15, '#DE4E48');
+      buf.px(13, 22, '#F4CE85');
+      break;
+
+    case 'zhuyuan':
+      buf.px(10, 22, '#F57A32');
+      buf.px(17, 22, '#F57A32');
+      buf.rect(13, 21, 2, 2, '#6AD6DE');
+      break;
+
+    case 'astrayao':
+      // Gold necklace + glittering gold diva gown hem
+      buf.span(21, 11, 16, '#F7D27C');
+      buf.span(26, 7, 20, '#F7D27C');
+      buf.px(13, 22, '#FFFFFF');
+      break;
+
+    case 'eldreda':
+      // Dramatic royal-blue & obsidian battle cloak + four-pointed silver star clasp
+      buf.rect(4, 20, 4, 9, '#2A4E94');
+      buf.rect(20, 20, 4, 9, '#2A4E94');
+      buf.span(28, 4, 7, '#5E9EF0');
+      buf.span(28, 20, 23, '#5E9EF0');
+      buf.rect(13, 21, 2, 2, '#FFFFFF');
+      buf.px(12, 21, '#70B8FF');
+      buf.px(15, 21, '#70B8FF');
+      break;
+
+    case 'lindverne':
+      // Asymmetric orange-streaked horns + blazing amber chest emblem & diagonal sash
+      buf.px(5, 1, '#F5822E');
+      buf.px(22, 1, '#F5822E');
+      buf.rect(13, 21, 2, 3, '#FF8A38');
+      buf.px(13, 21, '#FFE07A');
+      buf.px(10, 22, '#F5822E');
+      buf.px(11, 23, '#F5822E');
+      buf.px(16, 24, '#F5822E');
+      buf.px(17, 25, '#F5822E');
+      break;
+
+    case 'dracaene':
+      // Sky-blue & mint botanical floral ornament + crisp white-blue ribbon
+      buf.rect(18, 6, 3, 2, '#70E6B4');
+      buf.px(19, 6, '#FFFFFF');
+      buf.rect(12, 21, 4, 2, '#70C4FF');
+      buf.px(13, 22, '#8CF0CA');
+      break;
+
+    case 'chinatsu':
+      // Small pink wings + pink necktie + asymmetrical white leg-warmer
+      buf.rect(5, 20, 2, 3, '#FFAAC9');
+      buf.rect(21, 20, 2, 3, '#FFAAC9');
+      buf.rect(13, 21, 2, 3, '#FF82B8');
+      buf.rect(10, 26, 3, 2, '#FFFFFF');
+      break;
+
+    case 'aria':
+      // Bold aqua-teal hair streak + yellow/green idol bows
+      buf.rect(6, 12, 2, 8, '#5CE1DE');
+      buf.rect(20, 12, 2, 7, '#5CE1DE');
+      buf.rect(12, 21, 4, 2, '#FFE066');
+      buf.px(13, 22, '#5CE5C0');
+      break;
+
+    case 'nangongyu':
+      // White angel wings peeking behind shoulders + watermelon-pink twin tips + pink necktie
+      buf.rect(2, 24, 3, 5, '#FF6E91');
+      buf.rect(23, 24, 3, 5, '#FF6E91');
+      buf.rect(5, 19, 2, 4, '#FFFFFF');
+      buf.rect(21, 19, 2, 4, '#FFFFFF');
+      buf.rect(13, 21, 2, 3, '#FF6B96');
+      buf.span(26, 8, 19, '#FF6B96');
+      break;
+  }
+}
+
+export function composeSpritePixels(
+  spec: SpriteSpec,
+  pose: SpritePose = 'idle',
+  avatarId = ''
+): (string | null)[][] {
   const buf = new PixelBuf(SPRITE_W, SPRITE_H);
   const p = getPalette(spec.colors);
 
@@ -1356,12 +1595,12 @@ export function composeSpritePixels(spec: SpriteSpec, pose: SpritePose = 'idle')
   }
 
   drawBackHair(buf, spec, p);
-  drawBoots(buf, spec.colors, pose);
+  drawBoots(buf, spec, pose, p);
   drawTorsoAndCape(buf, spec, p);
   drawArms(buf, spec, pose, p);
   drawHeadAndFace(buf, spec, pose, p);
-  drawExtraAccents(buf, spec);
   drawHeadwear(buf, spec);
+  drawCharacterSignature(buf, avatarId, pose, p);
 
   return buf.grid;
 }

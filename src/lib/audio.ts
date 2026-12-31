@@ -142,7 +142,7 @@ export class SoundEngine {
 
   public sfxEnabled = true;
   public sfxVolume = 0.85;
-  public bgmEnabled = true;
+  public bgmEnabled = false;
   public bgmVolume = 0.36;
   public bgmTrack: BgmTrackId = 'liyue';
 
@@ -155,7 +155,9 @@ export class SoundEngine {
       if (this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
       }
-      this._ensureBgmScheduler();
+      if (this.bgmEnabled && this.bgmTrack !== 'custom') {
+        this._ensureBgmScheduler();
+      }
       this._syncCustomAudioState();
       return;
     }
@@ -208,7 +210,9 @@ export class SoundEngine {
     compressor.connect(ctx.destination);
 
     this.noiseBuffer = this._createNoiseBuffer(2.0);
-    this._ensureBgmScheduler();
+    if (this.bgmEnabled && this.bgmTrack !== 'custom') {
+      this._ensureBgmScheduler();
+    }
     this._syncCustomAudioState();
   }
 
@@ -226,7 +230,12 @@ export class SoundEngine {
     this.bgmEnabled = Boolean(val);
     this._updateBusGains();
     this._syncCustomAudioState();
-    if (this.bgmEnabled && this.bgmTrack !== 'custom') this._ensureBgmScheduler();
+    if (this.bgmEnabled && this.bgmTrack !== 'custom') {
+      this._ensureBgmScheduler();
+    } else if (!this.bgmEnabled && this.bgmTimer) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
   }
 
   setBgmVolume(vol: number): void {

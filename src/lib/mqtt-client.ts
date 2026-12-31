@@ -62,16 +62,29 @@ export function buildPacket(fixedHeaderByte: number, payloadChunks: Uint8Array[]
   return packet;
 }
 
-export function buildConnectPacket(clientId: string, keepAliveSec = 45): Uint8Array {
+export interface MqttWill {
+  topic: string;
+  payload: string;
+}
+
+export function buildConnectPacket(
+  clientId: string,
+  keepAliveSec = 30,
+  will?: MqttWill
+): Uint8Array {
   const protoName = encodeMqttString('MQTT');
+  const connectFlags = will ? 0x06 : 0x02; // Clean Session (0x02) + optional Will Flag (0x04, QoS 0, Retain 0)
   const flagsAndKeepAlive = new Uint8Array([
     0x04,
-    0x02,
+    connectFlags,
     (keepAliveSec >> 8) & 0xff,
     keepAliveSec & 0xff,
   ]);
-  const clientBytes = encodeMqttString(clientId);
-  return buildPacket(0x10, [protoName, flagsAndKeepAlive, clientBytes]);
+  const chunks: Uint8Array[] = [protoName, flagsAndKeepAlive, encodeMqttString(clientId)];
+  if (will) {
+    chunks.push(encodeMqttString(will.topic), encodeMqttString(will.payload));
+  }
+  return buildPacket(0x10, chunks);
 }
 
 export function buildSubscribePacket(topic: string, packetId = 1): Uint8Array {
@@ -129,6 +142,7 @@ export function parseIncomingPackets(bytes: Uint8Array): { packets: MqttPacket[]
 export interface LiteMqttOptions {
   clientId?: string;
   keepAliveSec?: number;
+  will?: MqttWill;
   onConnect?: () => void;
   onMessage?: (topic: string, payload: string) => void;
   onClose?: (wasConnected?: boolean) => void;
@@ -139,6 +153,7 @@ export class LiteMqttClient {
   private url: string;
   private clientId: string;
   private keepAliveSec: number;
+  private will?: MqttWill;
   private onConnect: () => void;
   private onMessage: (topic: string, payload: string) => void;
   private onClose: (wasConnected?: boolean) => void;
@@ -154,7 +169,8 @@ export class LiteMqttClient {
   constructor(url: string, opts: LiteMqttOptions = {}) {
     this.url = url;
     this.clientId = opts.clientId || `nye_${Math.random().toString(36).slice(2, 10)}`;
-    this.keepAliveSec = opts.keepAliveSec || 45;
+    this.keepAliveSec = opts.keepAliveSec || 30;
+    this.will = opts.will;
     this.onConnect = opts.onConnect || (() => {});
     this.onMessage = opts.onMessage || (() => {});
     this.onClose = opts.onClose || (() => {});
@@ -177,7 +193,7 @@ export class LiteMqttClient {
 
     this.ws.onopen = () => {
       if (this.closedByUser || !this.ws) return;
-      this.ws.send(buildConnectPacket(this.clientId, this.keepAliveSec));
+      this.ws.send(buildConnectPacket(this.clientId, this.keepAliveSec, this.will));
     };
 
     this.ws.onmessage = (event) => {
@@ -246,7 +262,7 @@ export class LiteMqttClient {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
         this.ws.send(new Uint8Array([0xc0, 0x00]));
       }
-    }, 25000);
+    }, 18000);
   }
 
   private _stopPing(): void {
@@ -256,15 +272,16 @@ export class LiteMqttClient {
     }
   }
 
-  disconnect(): void {
+  disconnect(sendCleanDisconnect = true): void {
     this.closedByUser = true;
     this._stopPing();
+    const wasConnected = this.connected;
     this.connected = false;
     if (this.ws) {
       const socket = this.ws;
       this.ws = null;
       try {
-        if (socket.readyState === WebSocket.OPEN) {
+        if (sendCleanDisconnect && wasConnected && socket.readyState === WebSocket.OPEN) {
           socket.send(new Uint8Array([0xe0, 0x00]));
         }
         socket.close();

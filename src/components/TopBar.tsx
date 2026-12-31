@@ -130,7 +130,9 @@ export function TopBar({
                   : 'h-3.5 w-3.5 text-zinc-400'
             }
           />
-          <span className="tabular-nums">{onlineCount}人</span>
+          <span className={syncStatus === 'left' ? 'text-[#B9AFA2]' : 'tabular-nums'}>
+            {syncStatus === 'left' ? '已退出' : `${onlineCount}人`}
+          </span>
         </button>
       </div>
 
@@ -251,7 +253,7 @@ export function TopBar({
             <button
               id="audio-menu-btn"
               type="button"
-              aria-label="音乐与音效"
+              aria-label="声音与音效"
               className={`${hudChipClass} px-2 lg:px-2.5`}
             >
               {anyAudioOn ? (
@@ -263,7 +265,7 @@ export function TopBar({
               ) : (
                 <VolumeX className="h-4 w-4 text-zinc-400" />
               )}
-              <span className="hidden lg:inline">音乐</span>
+              <span className="hidden lg:inline">声音</span>
             </button>
           </PopTrigger>
           <PopPanel
