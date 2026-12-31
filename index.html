@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>2026 → 2027 跨年星火广场 · 原神 / 崩铁 / 绝区零像素跨年夜</title>
+  <meta name="description" content="2026.12.31～2027.1.1 跨年庆祝网站：选择原神、崩坏：星穹铁道、绝区零热门角色像素头像，写下昵称与心愿，与好友同屏实时放烟花、放飞霄灯、抽2027开运签并生成跨年纪念明信片。">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230B1426'/%3E%3Cpath d='M32 10l4 16 16 6-16 6-4 16-4-16-16-6 16-6z' fill='%23F4CE85'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <h1 class="sr-only">2026 至 2027 跨年星火广场 — 原神、崩坏星穹铁道、绝区零像素跨年烟花夜</h1>
+
+  <canvas id="festival-canvas" aria-label="2026至2027跨年互动烟花夜空"></canvas>
+  <div class="grain-overlay" aria-hidden="true"></div>
+  <div id="danmaku-layer" aria-hidden="true"></div>
+
+  <!-- Top floating HUD -->
+  <header id="top-hud">
+    <div class="hud-left">
+      <button id="open-profile-btn" class="profile-chip glass-panel" type="button" title="切换角色与昵称">
+        <img id="hud-avatar-img" class="pixelated" alt="当前角色头像" src="">
+        <span class="profile-chip-meta">
+          <span id="hud-nickname" class="profile-chip-name">旅人</span>
+          <span id="hud-char-title" class="profile-chip-sub">原神 · 空</span>
+        </span>
+      </button>
+
+      <button id="open-room-btn" class="status-chip glass-panel" type="button" title="联机状态与房间设置">
+        <span id="status-dot" class="status-dot is-connecting"></span>
+        <span id="status-text">连线中 · 1人</span>
+      </button>
+    </div>
+
+    <section class="countdown-panel glass-panel" aria-live="polite">
+      <div class="countdown-top-row">
+        <span id="countdown-label" class="countdown-label">距离 2027 年</span>
+        <select id="tz-select" class="tz-select" aria-label="选择跨年时区"></select>
+      </div>
+      <div id="countdown-digits" class="countdown-digits">00:00:00</div>
+      <div class="countdown-sub-row">
+        <span id="launched-stat">今夜已绽放 0 朵</span>
+        <span>·</span>
+        <button id="rehearsal-btn" class="text-action-btn" type="button">10秒跨年预演</button>
+      </div>
+    </section>
+
+    <div class="hud-right">
+      <button id="toggle-sound-btn" class="hud-btn glass-panel" type="button" title="开启或关闭音效">
+        <span id="sound-icon" class="hud-btn-icon">🔊</span>
+        <span class="hud-btn-label">音效</span>
+      </button>
+      <button id="open-wish-btn" class="hud-btn glass-panel" type="button" title="祝福墙与弹幕">
+        <span class="hud-btn-icon">🏮</span>
+        <span class="hud-btn-label">祝福墙</span>
+      </button>
+      <button id="open-fortune-btn" class="hud-btn glass-panel" type="button" title="抽取 2027 开运签">
+        <span class="hud-btn-icon">🎋</span>
+        <span class="hud-btn-label">开运签</span>
+      </button>
+      <button id="open-postcard-btn" class="hud-btn glass-panel" type="button" title="生成跨年留念明信片">
+        <span class="hud-btn-icon">📸</span>
+        <span class="hud-btn-label">明信片</span>
+      </button>
+      <button id="toggle-zen-btn" class="hud-btn glass-panel" type="button" title="纯净赏景模式 (H)">
+        <span class="hud-btn-icon">👁</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="sky-hint">点击夜空任意位置发射烟花 · ← / → 键沿湖畔漫步 · Space 鸣放礼花</div>
+
+  <button id="exit-zen-btn" class="glass-panel" type="button">退出纯净模式</button>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Dramatic Final 10s & Midnight Overlay -->
+  <div id="rehearsal-overlay" aria-live="assertive">
+    <div id="rehearsal-content"></div>
+  </div>
+
+  <!-- Bottom Floating Control Dock -->
+  <footer id="control-dock" class="glass-panel">
+    <div class="dock-row">
+      <div id="style-chips" class="chip-scroll" role="radiogroup" aria-label="烟花款式"></div>
+      <div id="color-swatches" class="swatch-group" role="radiogroup" aria-label="烟花配色"></div>
+    </div>
+    <div class="dock-row">
+      <form id="quick-wish-form" class="quick-wish-form">
+        <input id="quick-wish-input" class="glass-input" type="text" maxlength="40" placeholder="写下 2027 新年祝福，放飞霄灯或冒泡发言……">
+        <button id="send-lantern-btn" class="btn-secondary" type="submit">放飞霄灯</button>
+      </form>
+      <span class="walk-hint">点击人物查看心愿</span>
+      <div class="dock-actions">
+        <button id="fire-salvo-btn" class="btn-secondary" type="button">齐放 ×5</button>
+        <button id="fire-one-btn" class="btn-primary" type="button">发射烟花</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Character Popover (when clicking a pixel character on the promenade) -->
+  <div id="peer-popover" class="glass-panel" role="dialog" aria-label="角色心愿卡片">
+    <div class="peer-pop-head">
+      <img id="peer-pop-img" class="pixelated" alt="" src="">
+      <div>
+        <div id="peer-pop-name" class="peer-pop-name"></div>
+        <div id="peer-pop-role" class="peer-pop-role"></div>
+      </div>
+    </div>
+    <p id="peer-pop-wish" class="peer-pop-wish"></p>
+  </div>
+
+  <!-- 1. Welcome / Avatar & Profile Modal -->
+  <div id="profile-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="modal-dialog is-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="profile-modal-title" class="modal-title">2026 → 2027 跨年星火广场</h2>
+          <p class="modal-subtitle">选择你的像素角色头像，写下昵称与新年寄语，加入湖畔人群一起放烟花。</p>
+        </div>
+        <button id="close-profile-btn" class="close-btn" type="button" aria-label="关闭">&times;</button>
+      </div>
+
+      <div id="game-tabs" class="game-tabs" role="tablist" aria-label="选择游戏"></div>
+
+      <div class="profile-layout">
+        <div id="avatar-grid" class="avatar-grid" role="listbox" aria-label="角色头像列表"></div>
+
+        <aside class="profile-preview-col">
+          <div class="preview-header">
+            <div class="preview-portrait-box">
+              <img id="preview-avatar-img" class="pixelated" alt="选中角色预览" src="">
+            </div>
+            <div>
+              <h3 id="preview-char-name" class="preview-char-name">空</h3>
+              <p id="preview-char-meta" class="preview-char-meta">原神 · 异界旅行者</p>
+            </div>
+          </div>
+          <p id="preview-char-quote" class="preview-quote"></p>
+
+          <div class="form-field">
+            <label class="form-label" for="nickname-input">
+              <span>跨年昵称</span>
+              <button id="random-name-btn" class="text-action-btn" type="button">随机一个</button>
+            </label>
+            <input id="nickname-input" class="glass-input" type="text" maxlength="14" placeholder="输入你的昵称（最多14字）">
+          </div>
+
+          <div class="form-field">
+            <label class="form-label" for="profile-wish-input">
+              <span>2027 心愿签名</span>
+            </label>
+            <textarea id="profile-wish-input" class="glass-textarea" maxlength="60" placeholder="写下一句跨年祝福（会显示在你的角色名片里）"></textarea>
+          </div>
+
+          <div class="profile-cta-row">
+            <button id="save-profile-btn" class="btn-primary" type="button">步入跨年广场</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Wish Wall Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop"></div>
+  <aside id="wish-drawer" aria-label="2027 跨年祝福墙">
+    <div class="modal-header" style="margin-bottom:0;">
+      <div>
+        <h2 class="modal-title" style="font-size:19px;">2027 祝福墙</h2>
+        <p class="modal-subtitle">每条心愿都会化作宵灯飞向夜空</p>
+      </div>
+      <button id="close-wish-btn" class="close-btn" type="button" aria-label="关闭">&times;</button>
+    </div>
+
+    <div class="drawer-toolbar">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+        <input id="danmaku-toggle" type="checkbox" checked>
+        <span>夜空弹幕漂流</span>
+      </label>
+      <span id="wish-count-label">共 0 条心愿</span>
+    </div>
+
+    <form id="drawer-wish-form" class="form-field">
+      <textarea id="drawer-wish-input" class="glass-textarea" maxlength="60" placeholder="写下你的 2027 愿望，让全服同伴一起看见……"></textarea>
+      <div id="preset-wish-row" class="preset-wish-row"></div>
+      <button class="btn-primary" type="submit" style="margin-top:4px;height:36px;">寄出心愿并放飞霄灯</button>
+    </form>
+
+    <div id="wish-list" class="wish-list"></div>
+  </aside>
+
+  <!-- 3. 2027 Fortune Slip Modal -->
+  <div id="fortune-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="fortune-modal-title">
+    <div class="modal-dialog is-narrow">
+      <div class="modal-header">
+        <div>
+          <h2 id="fortune-modal-title" class="modal-title">2027 新年开运签</h2>
+          <p class="modal-subtitle">测测你的 2027 欧气与幸运星火</p>
+        </div>
+        <button id="close-fortune-btn" class="close-btn" type="button" aria-label="关闭">&times;</button>
+      </div>
+
+      <div id="fortune-card" class="fortune-card">
+        <span id="fortune-seal" class="fortune-seal">大吉</span>
+        <h3 id="fortune-title" class="fortune-title">星辉启明</h3>
+        <p id="fortune-verse" class="fortune-verse"></p>
+        <div class="fortune-meta">
+          <div>新年运势：<strong id="fortune-luck"></strong></div>
+          <div>幸运烟花：<strong id="fortune-style"></strong> · 幸运同伴：<strong id="fortune-companion"></strong></div>
+        </div>
+      </div>
+
+      <div class="fortune-actions">
+        <button id="redraw-fortune-btn" class="btn-secondary" type="button">再抽一签</button>
+        <button id="fire-fortune-btn" class="btn-primary" type="button">放一朵开运烟花</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. Souvenir Postcard Modal -->
+  <div id="postcard-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="postcard-modal-title">
+    <div class="modal-dialog is-wide">
+      <div class="modal-header">
+        <div>
+          <h2 id="postcard-modal-title" class="modal-title">2027 跨年留念明信片</h2>
+          <p class="modal-subtitle">实时定格当前夜空烟花与你的像素头像，生成高清纪念图片</p>
+        </div>
+        <button id="close-postcard-btn" class="close-btn" type="button" aria-label="关闭">&times;</button>
+      </div>
+      <div class="postcard-preview-wrap">
+        <img id="postcard-preview-img" alt="2027 跨年纪念明信片预览" src="">
+      </div>
+      <div class="postcard-actions">
+        <button id="refresh-postcard-btn" class="btn-secondary" type="button">重新捕捉当前夜空</button>
+        <button id="download-postcard-btn" class="btn-primary" type="button">下载纪念明信片 (PNG)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5. Room & Sync Modal -->
+  <div id="room-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="room-modal-title">
+    <div class="modal-dialog is-narrow">
+      <div class="modal-header">
+        <div>
+          <h2 id="room-modal-title" class="modal-title">联机广场与房间</h2>
+          <p class="modal-subtitle">国内直连公共实时节点，无需登录即可和朋友同屏跨年</p>
+        </div>
+        <button id="close-room-btn" class="close-btn" type="button" aria-label="关闭">&times;</button>
+      </div>
+
+      <div class="room-status-box">
+        <div class="room-status-line">
+          <span id="room-modal-dot" class="status-dot is-connecting"></span>
+          <span id="room-modal-status">正在连接公共实时节点……</span>
+        </div>
+        <p id="room-modal-desc" class="room-desc"></p>
+      </div>
+
+      <div class="form-field" style="margin-bottom:12px;">
+        <label class="form-label" for="room-id-input">房间暗号（字母/数字/下划线）</label>
+        <div class="form-input-row">
+          <input id="room-id-input" class="glass-input" type="text" maxlength="24" placeholder="global-2027">
+          <button id="switch-room-btn" class="btn-secondary" type="button">切换</button>
+        </div>
+      </div>
+
+      <div class="form-input-row" style="margin-bottom:12px;">
+        <button id="copy-room-link-btn" class="btn-primary" type="button" style="flex:1;">复制好友邀请链接</button>
+        <button id="reconnect-btn" class="btn-secondary" type="button">重连节点</button>
+      </div>
+
+      <div class="toggle-row">
+        <span>显示节日氛围同伴（人少时更热闹）</span>
+        <input id="companion-toggle" type="checkbox" checked>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
