@@ -30,16 +30,16 @@ export function PostcardDialog({
       <ModalPanel className="max-w-3xl">
         <ModalHead
           title="跨年留念明信片"
-          description="定格此刻夜空烟花与你的 20×24 像素小人，导出 1080×640 高清 PNG。"
+          description="定格此刻夜空烟花与像素小人，保存为 1080×640 纪念图。"
         />
 
-        <div className="mb-4 overflow-hidden rounded-lg border border-white/10 bg-zinc-900">
+        <div className="mb-4 overflow-hidden rounded-sm border border-[#D8CBB3] bg-[#0B1120] p-1">
           {previewUrl && (
             <img
               id="postcard-preview-img"
               src={previewUrl}
               alt="2027 跨年纪念明信片预览"
-              className="block h-auto w-full"
+              className="block h-auto w-full rounded-sm"
             />
           )}
         </div>

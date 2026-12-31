@@ -15,13 +15,10 @@ export function PeerPopover({ character, x, y }: PeerPopoverProps) {
   return (
     <div
       style={{ left, top }}
-      className="fixed z-30 w-[252px] rounded-xl border border-white/12 bg-zinc-950/92 p-3 shadow-2xl backdrop-blur-md"
+      className="fixed z-30 w-[252px] rounded-md border border-[#D8CBB3] border-t-2 border-t-[#D4433A] bg-[#FAF5EB] p-3 text-[#231E26] shadow-[0_14px_34px_rgba(4,8,20,0.48)]"
     >
       <div className="mb-2 flex items-center gap-2.5">
-        <div
-          className="flex h-12 w-11 shrink-0 items-end justify-center rounded-md border border-white/10 pb-0.5"
-          style={{ backgroundColor: avatar.studioTint }}
-        >
+        <div className="parchment-swatch flex h-12 w-11 shrink-0 items-end justify-center rounded border border-[#D9BE91] pb-0.5">
           <img
             src={getChibiDataUrl(avatar.id, 2)}
             alt={avatar.name}
@@ -29,15 +26,15 @@ export function PeerPopover({ character, x, y }: PeerPopoverProps) {
           />
         </div>
         <div className="min-w-0">
-          <div className="truncate text-sm font-semibold text-zinc-100">
+          <div className="truncate font-serif text-sm font-semibold text-[#231E26]">
             {character.isSelf ? `${character.nickname}（我）` : character.nickname}
           </div>
-          <div className="truncate text-[11px] text-[#D9A756]">
+          <div className="truncate text-[11px] font-medium text-[#8F6520]">
             {avatar.gameLabel} · {avatar.name}
           </div>
         </div>
       </div>
-      <p className="text-xs leading-relaxed text-zinc-300">
+      <p className="border-t border-[#E6DAC4] pt-2 text-xs leading-relaxed text-[#4A413E]">
         {character.wish || avatar.greeting}
       </p>
     </div>

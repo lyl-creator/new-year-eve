@@ -47,27 +47,24 @@ export function WishSheet({
 
   return (
     <ModalRoot open={open} onOpenChange={onOpenChange}>
-      <DrawerPanel className="gap-4">
-        <ModalHead
-          title="2027 祝福墙"
-          description="每条心愿都会化作宵灯升向夜空，并实时分享给同房间同伴。"
-        />
+      <DrawerPanel className="gap-3.5">
+        <ModalHead title="2027 祝福墙" />
 
-        <div className="flex items-center justify-between rounded-lg border border-white/8 bg-zinc-900/60 px-3 py-2 text-xs text-zinc-300">
+        <div className="flex items-center justify-between border-b border-[#E4D9C5] pb-3 text-xs text-[#5A514D]">
           <div className="flex items-center gap-2.5">
             <ToggleSwitch checked={danmakuEnabled} onCheckedChange={onToggleDanmaku} />
             <span>夜空弹幕漂流</span>
           </div>
-          <span className="tabular-nums text-zinc-400">共 {wishes.length} 条</span>
+          <span className="tabular-nums text-[#8C8077]">共 {wishes.length} 条</span>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-2">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-2 border-b border-[#E4D9C5] pb-3.5">
           <FieldTextarea
             id="drawer-wish-input"
             maxLength={60}
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="写下你的 2027 新年愿望…"
+            placeholder="写下你的 2027 新年愿望，化作霄灯飞向夜空…"
           />
           <div className="flex flex-wrap gap-1.5">
             {PRESET_WISHES.map((p) => (
@@ -75,7 +72,7 @@ export function WishSheet({
                 key={p}
                 type="button"
                 onClick={() => setText(p)}
-                className="cursor-pointer rounded-md border border-white/8 bg-zinc-900/70 px-2 py-1 text-[11px] text-zinc-400 transition hover:border-white/20 hover:text-zinc-200"
+                className="cursor-pointer rounded-sm border border-[#DDD0B8] bg-[#F2EADB] px-2 py-1 text-[11px] text-[#5A514D] transition hover:border-[#C6933E] hover:text-[#231E26]"
               >
                 {p.length > 12 ? `${p.slice(0, 12)}…` : p}
               </button>
@@ -87,38 +84,37 @@ export function WishSheet({
           </Button>
         </form>
 
-        <div id="wish-list" className="dark-scroll flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
+        <div id="wish-list" className="paper-scroll flex min-h-0 flex-1 flex-col divide-y divide-[#E6DCC8] overflow-y-auto pr-1">
           {wishes.map((w) => {
             const liked = likedIds.has(w.id);
             return (
-              <div
-                key={w.id}
-                className="flex gap-3 rounded-lg border border-white/8 bg-zinc-900/50 p-3"
-              >
-                <img
-                  src={getAvatarDataUrl(w.avatarId, 3)}
-                  alt={w.nickname}
-                  className="pixelated h-9 w-9 shrink-0 rounded-md border border-white/10"
-                />
+              <div key={w.id} className="flex gap-3 py-3 first:pt-1">
+                <div className="parchment-swatch flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border border-[#D9BE91]">
+                  <img
+                    src={getAvatarDataUrl(w.avatarId, 2)}
+                    alt={w.nickname}
+                    className="pixelated h-9 w-9 object-contain"
+                  />
+                </div>
                 <div className="min-w-0 flex-1">
-                  <div className="mb-1 flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-medium text-[#E8C483]">
+                  <div className="mb-0.5 flex items-center justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-[#8F6520]">
                       {w.nickname}
                     </span>
-                    <span className="shrink-0 text-[10px] text-zinc-500">
+                    <span className="shrink-0 text-[10px] text-[#9E938B]">
                       {formatTimeAgo(w.ts || Date.now())}
                     </span>
                   </div>
-                  <p className="break-words text-xs leading-relaxed text-zinc-200">
+                  <p className="break-words text-xs leading-relaxed text-[#2D262B]">
                     {w.text}
                   </p>
                   <button
                     type="button"
                     onClick={() => onToggleLike(w.id)}
-                    className={`mt-2 inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] transition tabular-nums ${
+                    className={`mt-1.5 inline-flex cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] transition tabular-nums ${
                       liked
-                        ? 'border-[#D9A756]/40 bg-[#D9A756]/12 text-[#E8C483]'
-                        : 'border-white/8 text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+                        ? 'bg-[#D4433A]/10 text-[#D4433A]'
+                        : 'text-[#8C8077] hover:bg-[#EDE4D3] hover:text-[#231E26]'
                     }`}
                   >
                     <Heart className={`h-3 w-3 ${liked ? 'fill-current' : ''}`} />

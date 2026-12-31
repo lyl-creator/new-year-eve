@@ -4,8 +4,11 @@
   --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
   --font-serif: "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif;
   --color-ivory: #f5efe2;
-  --color-brass: #d9a756;
-  --color-vermilion: #d8493d;
+  --color-paper: #faf5eb;
+  --color-paper-sub: #f2eadb;
+  --color-ink: #231e26;
+  --color-brass: #c6933e;
+  --color-vermilion: #d4433a;
 }
 
 :root {
@@ -28,28 +31,45 @@ body,
   image-rendering: crisp-edges;
 }
 
-/* Subtle dark scrollbar matching zinc surface system */
-.dark-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(245, 239, 226, 0.2) transparent;
+/* Warm striped parchment backdrop echoing the reference pixel sprite cards */
+.parchment-swatch {
+  background-color: #fbf0d9;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    #fbf0d9 0px,
+    #fbf0d9 3px,
+    #f3e3c2 3px,
+    #f3e3c2 6px
+  );
 }
 
+/* Subtle warm-ink scrollbar for washi paper modals & drawers */
+.paper-scroll,
+.dark-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(35, 30, 38, 0.22) transparent;
+}
+
+.paper-scroll::-webkit-scrollbar,
 .dark-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
+.paper-scroll::-webkit-scrollbar-track,
 .dark-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 
+.paper-scroll::-webkit-scrollbar-thumb,
 .dark-scroll::-webkit-scrollbar-thumb {
-  background: rgba(245, 239, 226, 0.18);
+  background: rgba(35, 30, 38, 0.22);
   border-radius: 999px;
 }
 
+.paper-scroll::-webkit-scrollbar-thumb:hover,
 .dark-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(245, 239, 226, 0.34);
+  background: rgba(35, 30, 38, 0.36);
 }
 
 .no-scrollbar {

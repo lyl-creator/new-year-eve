@@ -10,7 +10,12 @@ import { RoomDialog } from './components/RoomDialog';
 import { TopBar } from './components/TopBar';
 import { WishSheet } from './components/WishSheet';
 import { TipProvider } from './components/ui/tooltip';
-import { SoundEngine, type BgmTrackId } from './lib/audio';
+import {
+  BGM_TRACKS,
+  SoundEngine,
+  type BgmTrackId,
+  type BuiltInBgmTrackId,
+} from './lib/audio';
 import { getAvatarById, getAvatarDataUrl } from './lib/avatars';
 import {
   FORTUNE_SLIPS,
@@ -53,13 +58,32 @@ interface AudioPrefs {
   bgmTrack: BgmTrackId;
 }
 
+const VALID_BUILTIN_TRACKS = new Set<string>(BGM_TRACKS.map((t) => t.id));
+
 const DEFAULT_AUDIO: AudioPrefs = {
   sfxEnabled: true,
   sfxVolume: 0.85,
   bgmEnabled: true,
   bgmVolume: 0.34,
-  bgmTrack: 'lantern',
+  bgmTrack: 'liyue',
 };
+
+function normalizeBuiltInTrack(raw: unknown): BuiltInBgmTrackId {
+  if (typeof raw === 'string' && VALID_BUILTIN_TRACKS.has(raw)) {
+    return raw as BuiltInBgmTrackId;
+  }
+  return 'liyue';
+}
+
+function isAllowedBgmUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('./')
+  );
+}
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -109,7 +133,7 @@ const DEFAULT_PROFILE: UserProfile = {
   avatarId: 'aether',
   nickname: '星辉旅人',
   wish: getAvatarById('aether').greeting,
-  x: 0.18 + Math.random() * 0.64,
+  x: 0.415,
 };
 
 export function App() {
@@ -142,12 +166,29 @@ export function App() {
   const [selectedTheme, setSelectedTheme] = useState('signature');
   const [tzId, setTzId] = useState(() => localStorage.getItem(KEYS.tz) || 'UTC+8');
   const [launchedCount, setLaunchedCount] = useState(() => Number(localStorage.getItem(KEYS.launched)) || 0);
-  const [audioPrefs, setAudioPrefs] = useState<AudioPrefs>(() => ({
-    ...DEFAULT_AUDIO,
-    ...loadJson<Partial<AudioPrefs>>(KEYS.audio, {}),
-  }));
+  const [audioPrefs, setAudioPrefs] = useState<AudioPrefs>(() => {
+    const saved = loadJson<Partial<AudioPrefs>>(KEYS.audio, {});
+    return {
+      ...DEFAULT_AUDIO,
+      ...saved,
+      bgmTrack: normalizeBuiltInTrack(saved.bgmTrack),
+    };
+  });
+  const [customTrackName, setCustomTrackName] = useState('');
+  const [canvasCursor, setCanvasCursor] = useState<'crosshair' | 'grab' | 'grabbing' | 'pointer'>('crosshair');
   const [zenMode, setZenMode] = useState(false);
   const [showHint, setShowHint] = useState(true);
+
+  const npcPositionsRef = useRef<Record<string, number>>({});
+  const dragRef = useRef<{
+    pointerId: number;
+    character: PeerState;
+    startX: number;
+    startY: number;
+    grabOffsetX: number;
+    moved: boolean;
+  } | null>(null);
+  const lastBuiltInTrackRef = useRef<BuiltInBgmTrackId>(normalizeBuiltInTrack(audioPrefs.bgmTrack));
 
   const [wishes, setWishes] = useState<WishItem[]>(() => loadJson(KEYS.wishes, STARTER_WISHES));
   const [likedIds, setLikedIds] = useState<Set<string>>(() => new Set(loadJson<string[]>(KEYS.liked, [])));
@@ -190,7 +231,13 @@ export function App() {
     soundRef.current?.unlock();
     setAudioPrefs((prev) => {
       const next = { ...prev, ...patch };
-      saveJson(KEYS.audio, next);
+      if (next.bgmTrack !== 'custom') {
+        lastBuiltInTrackRef.current = normalizeBuiltInTrack(next.bgmTrack);
+      }
+      saveJson(KEYS.audio, {
+        ...next,
+        bgmTrack: next.bgmTrack === 'custom' ? lastBuiltInTrackRef.current : next.bgmTrack,
+      });
       const s = soundRef.current;
       if (s) {
         s.setSfxEnabled(next.sfxEnabled);
@@ -201,6 +248,45 @@ export function App() {
       }
       return next;
     });
+  }, []);
+
+  const handleUploadCustomBgm = useCallback((file: File) => {
+    const extOk = /\.(mp3|m4a|wav|ogg|flac|aac|webm)$/i.test(file.name);
+    if (!file.type.startsWith('audio/') && !extOk) {
+      toast.error('请选择 MP3 / M4A / WAV / OGG 等音频文件');
+      return;
+    }
+    const s = soundRef.current;
+    if (!s) return;
+    s.unlock();
+    const label = s.loadCustomTrack(file);
+    setCustomTrackName(label);
+    setAudioPrefs((prev) => {
+      const next: AudioPrefs = { ...prev, bgmEnabled: true, bgmTrack: 'custom' };
+      s.setBgmEnabled(true);
+      s.setBgmVolume(next.bgmVolume);
+      saveJson(KEYS.audio, { ...next, bgmTrack: lastBuiltInTrackRef.current });
+      return next;
+    });
+    toast.success(`已载入本地音乐「${label}」`);
+  }, []);
+
+  const handleClearCustomBgm = useCallback(() => {
+    const s = soundRef.current;
+    s?.clearCustomTrack();
+    setCustomTrackName('');
+    setAudioPrefs((prev) => {
+      const fallback = lastBuiltInTrackRef.current || 'liyue';
+      const next: AudioPrefs =
+        prev.bgmTrack === 'custom' ? { ...prev, bgmTrack: fallback } : prev;
+      saveJson(KEYS.audio, {
+        ...next,
+        bgmTrack: next.bgmTrack === 'custom' ? fallback : next.bgmTrack,
+      });
+      s?.setBgmTrack(next.bgmTrack);
+      return next;
+    });
+    toast('已切回内置音乐');
   }, []);
 
   const pushDanmaku = useCallback((w: { avatarId: string; nickname: string; text: string }) => {
@@ -254,7 +340,13 @@ export function App() {
         isSelf: true,
         isNpc: false,
       };
-      const npcs = comp && peers.length < 4 ? FESTIVAL_COMPANIONS : [];
+      const npcs =
+        comp && peers.length < 4
+          ? FESTIVAL_COMPANIONS.map((npc) => ({
+              ...npc,
+              x: npcPositionsRef.current[npc.id] ?? npc.x,
+            }))
+          : [];
       stageRef.current?.setCharacters([...npcs, ...peers, selfChar]);
     },
     []
@@ -272,6 +364,21 @@ export function App() {
     sound.setBgmVolume(audioPrefs.bgmVolume);
     sound.setBgmTrack(audioPrefs.bgmTrack);
     soundRef.current = sound;
+
+    // Optional ?bgm=<url> param for temporary user-hosted Lantern Rite audio (graceful fallback to built-in liyue)
+    const rawBgmParam = new URLSearchParams(window.location.search).get('bgm') || '';
+    if (rawBgmParam && isAllowedBgmUrl(rawBgmParam)) {
+      const labelFromUrl =
+        decodeURIComponent(rawBgmParam.split('/').pop() || '自定义 BGM').replace(/\.[^.]+$/, '').slice(0, 28) ||
+        '自定义 BGM';
+      setCustomTrackName(labelFromUrl);
+      setAudioPrefs((prev) => ({ ...prev, bgmTrack: 'custom', bgmEnabled: true }));
+      sound.loadCustomUrl(rawBgmParam, labelFromUrl, () => {
+        setCustomTrackName('');
+        setAudioPrefs((prev) => ({ ...prev, bgmTrack: 'liyue' }));
+        toast('外部 BGM 加载失败，已切回「霄灯映璃月」');
+      });
+    }
 
     const stage = new FestivalStage(canvas, sound);
     stageRef.current = stage;
@@ -525,13 +632,32 @@ export function App() {
     soundRef.current?.unlock();
     const hit = stageRef.current?.getCharacterAt(e.clientX, e.clientY);
     if (hit) {
+      // Allow dragging self or local companion NPCs; remote peers can still be clicked to view wishes
+      if (hit.isSelf || hit.isNpc) {
+        const screenX = stageRef.current?.getCharacterScreenX(hit.id) ?? e.clientX;
+        dragRef.current = {
+          pointerId: e.pointerId,
+          character: hit,
+          startX: e.clientX,
+          startY: e.clientY,
+          grabOffsetX: e.clientX - screenX,
+          moved: false,
+        };
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore if capture unsupported
+        }
+        setCanvasCursor('grabbing');
+        return;
+      }
       setPopover({ character: hit, x: e.clientX, y: e.clientY });
       stageRef.current?.bounceCharacter(hit.id);
       return;
     }
     setPopover(null);
 
-    // Tapping near the bottom waterfront deck walks your doll smoothly (great for mobile touch!)
+    // Tapping near the bottom waterfront deck walks your doll smoothly
     const hy = stageRef.current?.getHorizonY() || window.innerHeight * 0.72;
     if (e.clientY > hy + 18) {
       moveSelfTo(e.clientX / window.innerWidth);
@@ -543,6 +669,84 @@ export function App() {
       Math.min(0.56, Math.max(0.12, e.clientY / window.innerHeight)),
       1
     );
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+      if (!drag.moved && dist > 6) {
+        drag.moved = true;
+        setPopover(null);
+      }
+      if (drag.moved) {
+        const targetNormX = Math.max(
+          0.06,
+          Math.min(0.94, (e.clientX - drag.grabOffsetX) / Math.max(1, window.innerWidth))
+        );
+        stageRef.current?.setDraggingCharacter(drag.character.id, targetNormX, 18);
+        if (drag.character.isSelf) {
+          profileRef.current = { ...profileRef.current, x: targetNormX };
+          if (walkSyncTimerRef.current) clearTimeout(walkSyncTimerRef.current);
+          walkSyncTimerRef.current = setTimeout(() => {
+            const p = { ...profileRef.current, x: targetNormX };
+            setProfile(p);
+            saveJson(KEYS.profile, p);
+            plazaRef.current?.updateProfile(p);
+          }, 220);
+        } else if (drag.character.isNpc) {
+          npcPositionsRef.current[drag.character.id] = targetNormX;
+        }
+      }
+      return;
+    }
+
+    // Hover cursor feedback over draggable dolls vs remote peers vs sky
+    const hovered = stageRef.current?.getCharacterAt(e.clientX, e.clientY);
+    if (hovered) {
+      setCanvasCursor(hovered.isSelf || hovered.isNpc ? 'grab' : 'pointer');
+    } else {
+      setCanvasCursor('crosshair');
+    }
+  };
+
+  const finishCanvasDrag = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+
+    if (!drag.moved) {
+      setPopover({ character: drag.character, x: e.clientX, y: e.clientY });
+      stageRef.current?.bounceCharacter(drag.character.id);
+    } else {
+      const finalNormX = Math.max(
+        0.06,
+        Math.min(0.94, (e.clientX - drag.grabOffsetX) / Math.max(1, window.innerWidth))
+      );
+      stageRef.current?.setDraggingCharacter(null);
+      if (drag.character.isSelf) {
+        if (walkSyncTimerRef.current) clearTimeout(walkSyncTimerRef.current);
+        setProfile((prev) => {
+          const next = { ...prev, x: finalNormX };
+          saveJson(KEYS.profile, next);
+          plazaRef.current?.updateProfile(next);
+          syncStageCharacters(next);
+          return next;
+        });
+      } else if (drag.character.isNpc) {
+        npcPositionsRef.current[drag.character.id] = finalNormX;
+        syncStageCharacters();
+      }
+      setShowHint(false);
+    }
+
+    const hovered = stageRef.current?.getCharacterAt(e.clientX, e.clientY);
+    setCanvasCursor(hovered ? (hovered.isSelf || hovered.isNpc ? 'grab' : 'pointer') : 'crosshair');
   };
 
   const handleSaveProfile = (draft: { avatarId: string; nickname: string; wish: string }) => {
@@ -684,8 +888,12 @@ export function App() {
           ref={canvasRef}
           id="festival-canvas"
           onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={finishCanvasDrag}
+          onPointerCancel={finishCanvasDrag}
+          style={{ cursor: canvasCursor }}
           aria-label="2026至2027跨年互动烟花夜空"
-          className="fixed inset-0 z-0 block h-full w-full cursor-crosshair touch-manipulation"
+          className="fixed inset-0 z-0 block h-full w-full touch-none"
         />
 
         {/* Upper-sky wish danmaku */}
@@ -695,7 +903,7 @@ export function App() {
               key={dm.uid}
               onAnimationEnd={() => setDanmakuList((prev) => prev.filter((x) => x.uid !== dm.uid))}
               style={{ top: dm.top, animationDuration: `${dm.duration}s` }}
-              className="danmaku-pill absolute left-full inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-white/12 bg-zinc-950/65 py-1 pl-1.5 pr-3 text-xs text-zinc-100 backdrop-blur-sm"
+              className="danmaku-pill absolute left-full inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-[#EADBBF]/25 bg-[#0F172B]/72 py-1 pl-1.5 pr-3 text-xs text-[#FAF3E3] backdrop-blur-sm"
             >
               <img
                 src={getAvatarDataUrl(dm.avatarId, 2)}
@@ -725,6 +933,7 @@ export function App() {
               bgmEnabled={audioPrefs.bgmEnabled}
               bgmVolume={audioPrefs.bgmVolume}
               bgmTrack={audioPrefs.bgmTrack}
+              customTrackName={customTrackName}
               onChangeTz={(tz) => {
                 setTzId(tz);
                 localStorage.setItem(KEYS.tz, tz);
@@ -744,6 +953,8 @@ export function App() {
               onToggleBgm={(bgmEnabled) => updateAudioPrefs({ bgmEnabled })}
               onChangeBgmVolume={(bgmVolume) => updateAudioPrefs({ bgmVolume })}
               onChangeBgmTrack={(bgmTrack) => updateAudioPrefs({ bgmTrack, bgmEnabled: true })}
+              onUploadCustomBgm={handleUploadCustomBgm}
+              onClearCustomBgm={handleClearCustomBgm}
               onOpenWishes={() => {
                 setPopover(null);
                 setWishOpen(true);
@@ -762,8 +973,8 @@ export function App() {
             />
 
             {showHint && !profileOpen && (
-              <div className="pointer-events-none fixed left-1/2 top-[108px] z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-md border border-white/10 bg-zinc-950/60 px-3 py-1 text-[11px] text-zinc-300 backdrop-blur-sm md:block">
-                点击夜空燃放烟花 · 点击湖畔 / ← → 漫步 · Space 齐鸣
+              <div className="pointer-events-none fixed left-1/2 top-[112px] z-10 hidden -translate-x-1/2 whitespace-nowrap rounded-md border border-[#EADBBF]/18 bg-[#0F172B]/65 px-3 py-1 text-[11px] text-[#E8DFCE] backdrop-blur-sm md:block">
+                点击夜空放烟花 · 拖动小人换位置 · ← → 漫步 · Space 齐鸣
               </div>
             )}
 
@@ -790,7 +1001,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setZenMode(false)}
-            className="fixed right-4 top-[max(16px,env(safe-area-inset-top))] z-30 flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-zinc-950/75 px-3 py-1.5 text-xs text-zinc-200 backdrop-blur-md transition hover:bg-zinc-900"
+            className="fixed right-4 top-[max(16px,env(safe-area-inset-top))] z-30 flex cursor-pointer items-center gap-1.5 rounded-md border border-[#EADBBF]/25 bg-[#0F172B]/78 px-3 py-1.5 text-xs text-[#FAF3E3] backdrop-blur-sm transition hover:border-[#EADBBF]/45 hover:bg-[#17223D]/90"
           >
             <EyeOff className="h-3.5 w-3.5" />
             <span>退出纯净模式</span>
@@ -907,11 +1118,11 @@ export function App() {
 
         <Toaster
           position="top-center"
-          theme="dark"
+          theme="light"
           offset={{ top: 108 }}
           mobileOffset={{ top: 132 }}
           toastOptions={{
-            className: 'bg-zinc-950/95 border border-white/12 text-zinc-100 text-xs shadow-2xl',
+            className: 'bg-[#FAF5EB] border border-[#D8CBB3] text-[#231E26] text-xs shadow-xl',
           }}
         />
       </div>

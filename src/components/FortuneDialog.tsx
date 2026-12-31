@@ -1,7 +1,6 @@
 import { Flame, RefreshCw } from 'lucide-react';
 import { getAvatarById, getChibiDataUrl } from '@/lib/avatars';
 import type { FortuneSlip } from '@/lib/features';
-import { Tag } from './ui/badge';
 import { Button } from './ui/button';
 import { ModalHead, ModalPanel, ModalRoot } from './ui/dialog';
 
@@ -27,40 +26,47 @@ export function FortuneDialog({
   return (
     <ModalRoot open={open} onOpenChange={onOpenChange}>
       <ModalPanel className="max-w-sm">
-        <ModalHead title="2027 新年开运签" description="测测你的开年欧气与幸运星火。" />
+        <ModalHead title="2027 新年开运签" />
 
         {fortune && companion && (
           <div
             key={shakeKey}
-            className="animate-slip-shake mb-4 flex flex-col items-center rounded-xl border border-[#D9A756]/28 bg-zinc-900/75 px-5 py-6 text-center"
+            className="animate-slip-shake mb-4 rounded-sm border border-[#D4433A]/55 bg-[#FFFDF7] p-1.5"
           >
-            <Tag tone="vermilion" className="mb-3 px-3 py-1 text-xs font-semibold tracking-[0.22em]">
-              {fortune.rank}
-            </Tag>
-            <h3 className="mb-3 font-serif text-2xl font-semibold tracking-[0.14em] text-[#F5EFE2]">
-              {fortune.title}
-            </h3>
-            <p className="mb-5 whitespace-pre-line font-serif text-sm leading-8 tracking-[0.08em] text-zinc-200">
-              {fortune.verse.join('\n')}
-            </p>
+            <div className="flex flex-col items-center border border-[#D4433A]/30 px-5 py-6 text-center">
+              {/* Vermilion chop seal stamp */}
+              <div className="mb-3 rounded-sm border-2 border-[#D4433A] px-3 py-0.5 font-serif text-xs font-bold tracking-[0.26em] text-[#D4433A]">
+                {fortune.rank}
+              </div>
 
-            <div className="flex w-full items-center justify-between gap-3 border-t border-white/10 pt-3.5 text-left">
-              <div className="min-w-0 flex-1 space-y-1 text-xs">
-                <div className="text-zinc-400">
-                  运势：<span className="font-medium text-[#E8C483]">{fortune.luck}</span>
+              <h3 className="mb-3 font-serif text-2xl font-semibold tracking-[0.16em] text-[#231E26]">
+                {fortune.title}
+              </h3>
+
+              <p className="mb-5 whitespace-pre-line font-serif text-sm leading-8 tracking-[0.08em] text-[#3F3633]">
+                {fortune.verse.join('\n')}
+              </p>
+
+              <div className="flex w-full items-center justify-between gap-3 border-t border-[#E6DAC4] pt-3.5 text-left">
+                <div className="min-w-0 flex-1 space-y-1 text-xs">
+                  <div className="text-[#6F655E]">
+                    运势：<span className="font-medium text-[#8F6520]">{fortune.luck}</span>
+                  </div>
+                  <div className="text-[#6F655E]">
+                    烟花：<span className="font-medium text-[#231E26]">{fortune.luckyStyleLabel}</span>
+                  </div>
+                  <div className="text-[#6F655E]">
+                    同伴：<span className="font-medium text-[#231E26]">{companion.name}</span>
+                  </div>
                 </div>
-                <div className="text-zinc-400">
-                  烟花：<span className="font-medium text-zinc-200">{fortune.luckyStyleLabel}</span>
-                </div>
-                <div className="text-zinc-400">
-                  同伴：<span className="font-medium text-zinc-200">{companion.name}</span>
+                <div className="parchment-swatch flex h-16 w-14 shrink-0 items-end justify-center rounded-md border border-[#D9BE91] pb-0.5">
+                  <img
+                    src={getChibiDataUrl(companion.id, 2)}
+                    alt={companion.name}
+                    className="pixelated h-14 w-auto object-contain"
+                  />
                 </div>
               </div>
-              <img
-                src={getChibiDataUrl(companion.id, 3)}
-                alt={companion.name}
-                className="pixelated h-14 w-auto shrink-0 object-contain"
-              />
             </div>
           </div>
         )}

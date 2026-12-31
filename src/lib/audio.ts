@@ -1,10 +1,13 @@
 // Zero-dependency Web Audio API engine:
 // - Stereo-panned multi-layer firework SFX with procedural lakeside open-sky reverb
-// - Lookahead festive New Year background music sequencer (2 original tracks, zero external audio)
+// - Lookahead festive BGM sequencer featuring «霄灯映璃月» (Liyue Lantern Rite style),
+//   dedicated BGM reverb routed into bgmBus, plus client-side custom audio file / ?bgm= URL support.
 
-export type BgmTrackId = 'lantern' | 'golden';
+export type BuiltInBgmTrackId = 'liyue' | 'lantern' | 'golden';
+export type BgmTrackId = BuiltInBgmTrackId | 'custom';
 
-export const BGM_TRACKS: { id: BgmTrackId; label: string; desc: string }[] = [
+export const BGM_TRACKS: { id: BuiltInBgmTrackId; label: string; desc: string }[] = [
+  { id: 'liyue', label: '霄灯映璃月', desc: '璃月海灯节民乐风' },
   { id: 'lantern', label: '灯火辞旧岁', desc: '欢快五声国风' },
   { id: 'golden', label: '星海黄金夜', desc: '温暖跨年圆舞' },
 ];
@@ -14,24 +17,72 @@ function midiHz(m: number): number {
   return 440 * Math.pow(2, (m - 69) / 12);
 }
 
-// Track 1: 欢快国风五声旋律 (16 bars in C major pentatonic, 8th-note steps, 0 = rest)
+// Track 1: 霄灯映璃月 (16 bars in D major pentatonic: D E F# A B, 8th-note steps, 94 BPM)
+// Bars 1-8: tender bamboo dizi over flowing guzheng arpeggios & silk pads
+// Bars 9-16: soaring Lantern Rite chorus with expressive erhu lead & gentle festival drums
+const LIYUE_MELODY: number[] = [
+  // Bar 1 (Dmaj7): gentle rising lantern greeting
+  74, 0,  76, 78, 81, 0,  78, 76,
+  // Bar 2 (Bm7)
+  74, 0,  71, 69, 71, 0,  0,  0,
+  // Bar 3 (Gmaj7)
+  71, 0,  74, 76, 78, 0,  76, 74,
+  // Bar 4 (A6)
+  76, 0,  81, 0,  76, 0,  74, 0,
+  // Bar 5 (F#m7)
+  78, 0,  81, 83, 81, 0,  78, 76,
+  // Bar 6 (Bm7)
+  74, 0,  76, 78, 74, 0,  71, 0,
+  // Bar 7 (Em7)
+  69, 0,  71, 74, 76, 0,  74, 71,
+  // Bar 8 (A7sus4 -> breath before chorus)
+  76, 0,  74, 76, 81, 0,  0,  0,
+  // Bar 9 (Dmaj7 - Chorus): soaring Xiao Lantern ascent
+  86, 0,  83, 81, 78, 0,  81, 83,
+  // Bar 10 (Bm7)
+  86, 0,  88, 86, 83, 0,  81, 0,
+  // Bar 11 (Gmaj7)
+  83, 0,  81, 78, 76, 0,  78, 81,
+  // Bar 12 (A6)
+  81, 0,  78, 76, 74, 0,  76, 0,
+  // Bar 13 (F#m7)
+  78, 0,  81, 83, 86, 0,  83, 81,
+  // Bar 14 (Bm7)
+  83, 0,  81, 78, 76, 0,  74, 0,
+  // Bar 15 (Em7)
+  71, 74, 76, 0,  78, 0,  81, 76,
+  // Bar 16 (Dmaj7 cadence)
+  74, 0,  78, 0,  74, 0,  0,  0,
+];
+
+const LIYUE_CHORDS: number[][] = [
+  [50, 54, 57, 61], // Dmaj7
+  [47, 50, 54, 57], // Bm7
+  [43, 47, 50, 54], // Gmaj7
+  [45, 49, 52, 54], // A6
+  [42, 45, 49, 52], // F#m7
+  [47, 50, 54, 57], // Bm7
+  [40, 43, 47, 50], // Em7
+  [45, 50, 52, 57], // A7sus4
+];
+
+// Flowing pentatonic guzheng pattern indexes into chord tones (octave lifted)
+const LIYUE_ARP_ORDER = [0, 2, 1, 3, 2, 0, 3, 1];
+
+// Track 2: 欢快国风五声旋律 (16 bars in C major pentatonic, 8th-note steps, 112 BPM)
 const LANTERN_MELODY: number[] = [
-  // Bar 1-4: joyful rising greeting
   72, 74, 76, 79, 81, 79, 76, 74,
   72, 0,  76, 79, 84, 0,  81, 79,
   76, 79, 81, 84, 86, 84, 81, 79,
   74, 0,  76, 74, 72, 0,  79, 0,
-  // Bar 5-8: lantern dance call & response
   84, 81, 79, 76, 79, 81, 84, 0,
   86, 84, 81, 79, 76, 0,  74, 76,
   79, 76, 74, 72, 74, 76, 79, 81,
   76, 74, 72, 69, 72, 0,  72, 0,
-  // Bar 9-12: bright celebratory leap
   76, 76, 79, 81, 84, 84, 81, 79,
   81, 0,  84, 86, 88, 0,  86, 84,
   79, 81, 84, 81, 79, 76, 74, 72,
   74, 76, 79, 74, 76, 0,  79, 0,
-  // Bar 13-16: warm resolution cadence
   84, 0,  81, 79, 76, 79, 81, 0,
   79, 76, 74, 72, 69, 72, 74, 0,
   76, 79, 81, 84, 81, 79, 76, 74,
@@ -45,7 +96,7 @@ const LANTERN_BASS: number[] = [
   48, 0, 55, 0, 48, 0, 55, 0,
 ];
 
-// Track 2: 温暖 3/4 跨年圆舞曲 (8 bars x 3 beats = 24 beats, subdivided in eighth-beats or quarter beats)
+// Track 3: 温暖 3/4 跨年圆舞曲 (8 bars x 3 beats, 100 BPM)
 const GOLDEN_CHORDS: number[][] = [
   [53, 57, 60, 64], // Fmaj7
   [55, 59, 62, 64], // G6
@@ -58,7 +109,6 @@ const GOLDEN_CHORDS: number[][] = [
 ];
 
 const GOLDEN_MELODY: number[] = [
-  // 8 bars * 3 beats (each value plays per beat, 0 = hold/rest)
   76, 79, 81,
   83, 79, 74,
   76, 74, 71,
@@ -76,20 +126,26 @@ export class SoundEngine {
   private bgmBus: GainNode | null = null;
   private reverbNode: ConvolverNode | null = null;
   private reverbSend: GainNode | null = null;
+  private bgmReverbNode: ConvolverNode | null = null;
+  private bgmReverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private lastBurstTime = 0;
   private bgmTimer: ReturnType<typeof setInterval> | null = null;
   private nextNoteTime = 0;
   private stepIndex = 0;
+  private lastLiyueNoteHz = midiHz(74);
+
+  private customAudio: HTMLAudioElement | null = null;
+  private customObjectUrl: string | null = null;
+  public customTrackName = '';
 
   public sfxEnabled = true;
   public sfxVolume = 0.85;
   public bgmEnabled = true;
   public bgmVolume = 0.36;
-  public bgmTrack: BgmTrackId = 'lantern';
+  public bgmTrack: BgmTrackId = 'liyue';
 
-  // Compatibility getter used by simple toggles
   get enabled(): boolean {
     return this.sfxEnabled;
   }
@@ -100,6 +156,7 @@ export class SoundEngine {
         this.ctx.resume().catch(() => {});
       }
       this._ensureBgmScheduler();
+      this._syncCustomAudioState();
       return;
     }
 
@@ -127,15 +184,24 @@ export class SoundEngine {
     this.bgmBus = ctx.createGain();
     this.bgmBus.gain.value = this.bgmEnabled ? this.bgmVolume : 0;
 
-    // Procedural lakeside night-sky stereo reverb impulse (1.75s warm open-air tail)
+    // Dedicated SFX lakeside open-sky stereo reverb (1.75s)
     this.reverbNode = ctx.createConvolver();
     this.reverbNode.buffer = this._createReverbImpulse(1.75);
     this.reverbSend = ctx.createGain();
     this.reverbSend.gain.value = 0.32;
 
+    // Dedicated BGM hall reverb routed INTO bgmBus so muting/scaling BGM controls wet tails cleanly
+    this.bgmReverbNode = ctx.createConvolver();
+    this.bgmReverbNode.buffer = this._createReverbImpulse(2.15);
+    this.bgmReverbSend = ctx.createGain();
+    this.bgmReverbSend.gain.value = 0.42;
+
     this.sfxBus.connect(this.master);
     this.reverbSend.connect(this.reverbNode);
     this.reverbNode.connect(this.master);
+
+    this.bgmReverbSend.connect(this.bgmReverbNode);
+    this.bgmReverbNode.connect(this.bgmBus);
     this.bgmBus.connect(this.master);
 
     this.master.connect(compressor);
@@ -143,6 +209,7 @@ export class SoundEngine {
 
     this.noiseBuffer = this._createNoiseBuffer(2.0);
     this._ensureBgmScheduler();
+    this._syncCustomAudioState();
   }
 
   setSfxEnabled(val: boolean): void {
@@ -158,20 +225,110 @@ export class SoundEngine {
   setBgmEnabled(val: boolean): void {
     this.bgmEnabled = Boolean(val);
     this._updateBusGains();
-    if (this.bgmEnabled) this._ensureBgmScheduler();
+    this._syncCustomAudioState();
+    if (this.bgmEnabled && this.bgmTrack !== 'custom') this._ensureBgmScheduler();
   }
 
   setBgmVolume(vol: number): void {
     this.bgmVolume = Math.max(0, Math.min(1, vol));
     this._updateBusGains();
+    if (this.customAudio) {
+      this.customAudio.volume = this.bgmEnabled ? this.bgmVolume : 0;
+    }
   }
 
   setBgmTrack(track: BgmTrackId): void {
-    if (this.bgmTrack === track) return;
+    if (track === 'custom' && !this.customAudio) return;
+    if (this.bgmTrack === track) {
+      this._syncCustomAudioState();
+      return;
+    }
     this.bgmTrack = track;
     this.stepIndex = 0;
     if (this.ctx) {
       this.nextNoteTime = this.ctx.currentTime + 0.08;
+    }
+    this._syncCustomAudioState();
+  }
+
+  loadCustomTrack(file: File): string {
+    this._teardownCustomAudio();
+    const url = URL.createObjectURL(file);
+    this.customObjectUrl = url;
+    const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 36) || '本地音频';
+    this.customTrackName = cleanName;
+
+    const audio = new Audio(url);
+    audio.loop = true;
+    audio.preload = 'auto';
+    audio.volume = this.bgmEnabled ? this.bgmVolume : 0;
+    this.customAudio = audio;
+
+    this.bgmTrack = 'custom';
+    this.stepIndex = 0;
+    if (this.bgmEnabled) {
+      audio.play().catch(() => {});
+    }
+    return cleanName;
+  }
+
+  loadCustomUrl(url: string, label = '自定义海灯节 BGM', onError?: () => void): void {
+    this._teardownCustomAudio();
+    this.customTrackName = label;
+    const audio = new Audio(url);
+    audio.loop = true;
+    audio.preload = 'auto';
+    audio.crossOrigin = 'anonymous';
+    audio.volume = this.bgmEnabled ? this.bgmVolume : 0;
+    audio.addEventListener('error', () => {
+      this.clearCustomTrack();
+      onError?.();
+    });
+    this.customAudio = audio;
+    this.bgmTrack = 'custom';
+    this.stepIndex = 0;
+    if (this.bgmEnabled) {
+      audio.play().catch(() => {});
+    }
+  }
+
+  clearCustomTrack(): void {
+    this._teardownCustomAudio();
+    this.customTrackName = '';
+    if (this.bgmTrack === 'custom') {
+      this.bgmTrack = 'liyue';
+      this.stepIndex = 0;
+      if (this.ctx) this.nextNoteTime = this.ctx.currentTime + 0.08;
+    }
+  }
+
+  private _teardownCustomAudio(): void {
+    if (this.customAudio) {
+      try {
+        this.customAudio.pause();
+        this.customAudio.src = '';
+      } catch {
+        // ignore
+      }
+      this.customAudio = null;
+    }
+    if (this.customObjectUrl) {
+      URL.revokeObjectURL(this.customObjectUrl);
+      this.customObjectUrl = null;
+    }
+  }
+
+  private _syncCustomAudioState(): void {
+    if (!this.customAudio) return;
+    this.customAudio.volume = this.bgmEnabled ? this.bgmVolume : 0;
+    if (this.bgmTrack === 'custom' && this.bgmEnabled) {
+      this.customAudio.play().catch(() => {});
+    } else {
+      try {
+        this.customAudio.pause();
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -211,7 +368,6 @@ export class SoundEngine {
       for (let i = 0; i < len; i++) {
         const t = i / len;
         const env = Math.pow(1 - t, 2.7);
-        // Slightly darkened open-air tail so highs stay silky
         const white = Math.random() * 2 - 1;
         prev = prev * 0.62 + white * 0.38;
         d[i] = prev * env * 0.72;
@@ -242,7 +398,6 @@ export class SoundEngine {
     const panner = this._createPanner(pan);
     panner.connect(this.sfxBus!);
 
-    // 1. Subtle mortar tube thump
     const thump = ctx.createOscillator();
     const thumpG = ctx.createGain();
     thump.type = 'sine';
@@ -256,7 +411,6 @@ export class SoundEngine {
     thump.start(now);
     thump.stop(now + 0.12);
 
-    // 2. Rising rocket hiss
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = ctx.createBiquadFilter();
@@ -275,7 +429,6 @@ export class SoundEngine {
     src.start(now);
     src.stop(now + 0.36);
 
-    // 3. Soft breathy whistle for willow / saturn / finale
     if (style === 'willow' || style === 'finale' || style === 'saturn') {
       const wOsc = ctx.createOscillator();
       const wG = ctx.createGain();
@@ -305,7 +458,6 @@ export class SoundEngine {
     const wetPan = this._createPanner(pan * 0.7);
     wetPan.connect(this.reverbSend!);
 
-    // Layer 1: Punchy acoustic burst crack transient
     const crack = ctx.createBufferSource();
     crack.buffer = this.noiseBuffer;
     const crackBp = ctx.createBiquadFilter();
@@ -322,7 +474,6 @@ export class SoundEngine {
     crack.start(now);
     crack.stop(now + 0.06);
 
-    // Layer 2: Chest-resonant sky boom + deep distant rumble
     const sub = ctx.createOscillator();
     const subG = ctx.createGain();
     sub.type = 'sine';
@@ -352,7 +503,6 @@ export class SoundEngine {
     boom.start(now);
     boom.stop(now + 0.96);
 
-    // Layer 3: Airy high-frequency sizzle shimmer tail
     const sizzleDur = style === 'willow' || style === 'finale' ? 1.35 : 0.78;
     const siz = ctx.createBufferSource();
     siz.buffer = this.noiseBuffer;
@@ -370,7 +520,6 @@ export class SoundEngine {
     siz.start(now);
     siz.stop(now + sizzleDur + 0.04);
 
-    // Layer 4: Stereo-spread randomized crackle micro-pops
     const popCount = style === 'finale' ? 12 : style === 'crossette' ? 9 : style === 'willow' ? 6 : 4;
     for (let i = 0; i < popCount; i++) {
       const t = now + 0.14 + Math.random() * (style === 'willow' ? 0.68 : 0.42);
@@ -400,7 +549,7 @@ export class SoundEngine {
     gainPeak = 0.085,
     type: OscillatorType = 'triangle',
     dest?: AudioNode,
-    sendWet = false
+    sendWet?: AudioNode | boolean
   ): void {
     const ctx = this.ctx!;
     const osc = ctx.createOscillator();
@@ -412,7 +561,8 @@ export class SoundEngine {
     g.gain.exponentialRampToValueAtTime(0.0005, start + duration);
     osc.connect(g);
     g.connect(dest || this.sfxBus!);
-    if (sendWet && this.reverbSend) g.connect(this.reverbSend);
+    if (sendWet === true && this.reverbSend) g.connect(this.reverbSend);
+    else if (sendWet && typeof sendWet !== 'boolean') g.connect(sendWet);
     osc.start(start);
     osc.stop(start + duration + 0.03);
   }
@@ -471,13 +621,17 @@ export class SoundEngine {
     this.nextNoteTime = this.ctx.currentTime + 0.1;
     this.bgmTimer = setInterval(() => {
       if (!this.ctx || !this.bgmBus || this.ctx.state !== 'running') return;
-      if (!this.bgmEnabled) {
+      if (!this.bgmEnabled || this.bgmTrack === 'custom') {
         this.nextNoteTime = this.ctx.currentTime + 0.15;
         return;
       }
       const lookahead = 0.28;
       while (this.nextNoteTime < this.ctx.currentTime + lookahead) {
-        if (this.bgmTrack === 'lantern') {
+        if (this.bgmTrack === 'liyue') {
+          this._scheduleLiyueStep(this.stepIndex, this.nextNoteTime);
+          this.nextNoteTime += 60 / 94 / 2; // 8th note at 94 BPM
+          this.stepIndex = (this.stepIndex + 1) % LIYUE_MELODY.length;
+        } else if (this.bgmTrack === 'lantern') {
           this._scheduleLanternStep(this.stepIndex, this.nextNoteTime);
           this.nextNoteTime += 60 / 112 / 2; // 8th note at 112 BPM
           this.stepIndex = (this.stepIndex + 1) % LANTERN_MELODY.length;
@@ -490,9 +644,254 @@ export class SoundEngine {
     }, 100);
   }
 
+  // ---------- Liyue Lantern Rite Instruments (routed into bgmBus + bgmReverbSend) ----------
+  private _playDiziFlute(freq: number, time: number, dur: number, peak = 0.11): void {
+    const ctx = this.ctx!;
+    const o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    o1.type = 'sine';
+    o2.type = 'triangle';
+    o1.frequency.setValueAtTime(freq, time);
+    o2.frequency.setValueAtTime(freq * 2, time);
+
+    // Delayed gentle bamboo vibrato
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(5.2, time);
+    lfoGain.gain.setValueAtTime(0, time);
+    lfoGain.gain.linearRampToValueAtTime(freq * 0.008, time + Math.min(0.24, dur * 0.45));
+    lfo.connect(lfoGain);
+    lfoGain.connect(o1.frequency);
+
+    const h2G = ctx.createGain();
+    h2G.gain.value = 0.18;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(2600, time);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0005, time);
+    env.gain.linearRampToValueAtTime(peak, time + 0.07);
+    env.gain.setValueAtTime(peak * 0.88, time + Math.max(0.09, dur * 0.7));
+    env.gain.exponentialRampToValueAtTime(0.0005, time + dur);
+
+    o1.connect(lp);
+    o2.connect(h2G);
+    h2G.connect(lp);
+    lp.connect(env);
+    env.connect(this.bgmBus!);
+    if (this.bgmReverbSend) env.connect(this.bgmReverbSend);
+
+    // Soft whisper breath attack (45ms)
+    if (this.noiseBuffer) {
+      const bSrc = ctx.createBufferSource();
+      bSrc.buffer = this.noiseBuffer;
+      const bBp = ctx.createBiquadFilter();
+      bBp.type = 'bandpass';
+      bBp.Q.value = 5.5;
+      bBp.frequency.value = Math.min(3400, freq * 2.1);
+      const bG = ctx.createGain();
+      bG.gain.setValueAtTime(0.0005, time);
+      bG.gain.linearRampToValueAtTime(peak * 0.22, time + 0.015);
+      bG.gain.exponentialRampToValueAtTime(0.0005, time + 0.055);
+      bSrc.connect(bBp);
+      bBp.connect(bG);
+      bG.connect(this.bgmBus!);
+      bSrc.start(time);
+      bSrc.stop(time + 0.065);
+    }
+
+    o1.start(time);
+    o2.start(time);
+    lfo.start(time);
+    o1.stop(time + dur + 0.04);
+    o2.stop(time + dur + 0.04);
+    lfo.stop(time + dur + 0.04);
+  }
+
+  private _playErhuLead(freq: number, fromFreq: number, time: number, dur: number, peak = 0.088): void {
+    const ctx = this.ctx!;
+    const o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    o1.type = 'sawtooth';
+    o2.type = 'triangle';
+    // Expressive subtle portamento slide from previous melody note
+    const startF = Math.abs(fromFreq - freq) > 10 ? fromFreq * 0.94 + freq * 0.06 : freq;
+    o1.frequency.setValueAtTime(startF, time);
+    o1.frequency.exponentialRampToValueAtTime(freq, time + 0.065);
+    o2.frequency.setValueAtTime(startF, time);
+    o2.frequency.exponentialRampToValueAtTime(freq, time + 0.065);
+
+    const lfo = ctx.createOscillator();
+    const lfoG = ctx.createGain();
+    lfo.frequency.setValueAtTime(5.6, time);
+    lfoG.gain.setValueAtTime(0, time);
+    lfoG.gain.linearRampToValueAtTime(freq * 0.011, time + 0.16);
+    lfo.connect(lfoG);
+    lfoG.connect(o1.frequency);
+    lfoG.connect(o2.frequency);
+
+    // Warm nasal bowed formant filter
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'lowpass';
+    bp.Q.value = 2.6;
+    bp.frequency.setValueAtTime(1750, time);
+    bp.frequency.exponentialRampToValueAtTime(2250, time + Math.min(0.25, dur * 0.4));
+
+    const o2G = ctx.createGain();
+    o2G.gain.value = 0.55;
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0005, time);
+    env.gain.linearRampToValueAtTime(peak, time + 0.09);
+    env.gain.setValueAtTime(peak * 0.9, time + Math.max(0.11, dur * 0.72));
+    env.gain.exponentialRampToValueAtTime(0.0005, time + dur);
+
+    o1.connect(bp);
+    o2.connect(o2G);
+    o2G.connect(bp);
+    bp.connect(env);
+    env.connect(this.bgmBus!);
+    if (this.bgmReverbSend) env.connect(this.bgmReverbSend);
+
+    o1.start(time);
+    o2.start(time);
+    lfo.start(time);
+    o1.stop(time + dur + 0.04);
+    o2.stop(time + dur + 0.04);
+    lfo.stop(time + dur + 0.04);
+  }
+
+  private _playGuzheng(freq: number, time: number, dur: number, peak = 0.095): void {
+    const ctx = this.ctx!;
+    const o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    o1.type = 'triangle';
+    o2.type = 'sine';
+    o1.frequency.setValueAtTime(freq, time);
+    o2.frequency.setValueAtTime(freq * 2.003, time);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(3200, time);
+    lp.frequency.exponentialRampToValueAtTime(750, time + dur);
+
+    const o2G = ctx.createGain();
+    o2G.gain.setValueAtTime(0.32, time);
+    o2G.gain.exponentialRampToValueAtTime(0.02, time + dur * 0.55);
+
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0005, time);
+    env.gain.linearRampToValueAtTime(peak, time + 0.008);
+    env.gain.exponentialRampToValueAtTime(0.0005, time + dur);
+
+    o1.connect(lp);
+    o2.connect(o2G);
+    o2G.connect(lp);
+    lp.connect(env);
+    env.connect(this.bgmBus!);
+    if (this.bgmReverbSend) env.connect(this.bgmReverbSend);
+
+    o1.start(time);
+    o2.start(time);
+    o1.stop(time + dur + 0.03);
+    o2.stop(time + dur + 0.03);
+  }
+
+  private _playGuzhengGliss(time: number): void {
+    // Classic ascending D-major pentatonic 刮奏 flourish
+    const sweep = [62, 64, 66, 69, 71, 74];
+    sweep.forEach((m, i) => {
+      this._playGuzheng(midiHz(m + 12), time + i * 0.032, 0.9, 0.055);
+    });
+  }
+
+  private _playSilkPad(notes: number[], time: number, dur: number, peak = 0.028): void {
+    const ctx = this.ctx!;
+    notes.forEach((m, i) => {
+      const osc = ctx.createOscillator();
+      const lp = ctx.createBiquadFilter();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(midiHz(m), time);
+      osc.detune.value = (i % 2 === 0 ? -5 : 5);
+      lp.type = 'lowpass';
+      lp.frequency.value = 1150;
+      g.gain.setValueAtTime(0.0005, time);
+      g.gain.linearRampToValueAtTime(peak, time + 0.42);
+      g.gain.setValueAtTime(peak * 0.8, time + dur * 0.72);
+      g.gain.exponentialRampToValueAtTime(0.0005, time + dur);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.bgmBus!);
+      if (this.bgmReverbSend) g.connect(this.bgmReverbSend);
+      osc.start(time);
+      osc.stop(time + dur + 0.05);
+    });
+  }
+
+  private _playTempleBell(freq: number, time: number, peak = 0.045): void {
+    this._playTone(freq, time, 2.2, peak, 'sine', this.bgmBus!, this.bgmReverbSend || undefined);
+    this._playTone(freq * 2.0, time, 1.1, peak * 0.35, 'triangle', this.bgmBus!, this.bgmReverbSend || undefined);
+  }
+
+  private _scheduleLiyueStep(step: number, time: number): void {
+    const bar = Math.floor(step / 8);
+    const beatStep = step % 8;
+    const chord = LIYUE_CHORDS[bar % LIYUE_CHORDS.length];
+    const inChorus = bar >= 8;
+
+    // Warm silk string pad at start of each bar
+    if (beatStep === 0) {
+      this._playSilkPad(chord, time, 2.65, inChorus ? 0.032 : 0.022);
+      // Resonant deep root note
+      this._playTone(midiHz(chord[0] - 12), time, 1.6, 0.068, 'triangle', this.bgmBus!);
+    }
+
+    // Sparkling bronze lantern bell on key section openings
+    if (step === 0 || step === 32 || step === 64 || step === 96) {
+      this._playTempleBell(midiHz(chord[2] + 24), time, 0.042);
+    }
+
+    // Sweeping guzheng glissando at phrase entrances
+    if (step === 60 || step === 120) {
+      this._playGuzhengGliss(time);
+    }
+
+    // Flowing pentatonic guzheng accompaniment
+    const arpIdx = LIYUE_ARP_ORDER[beatStep];
+    const arpMidi = chord[arpIdx] + 12 + (inChorus && beatStep % 2 === 1 ? 12 : 0);
+    this._playGuzheng(midiHz(arpMidi), time, 0.92, inChorus ? 0.064 : 0.052);
+
+    // Lead melody: tender bamboo dizi in bars 1-8, soaring erhu + dizi shimmer in chorus (bars 9-16)
+    const note = LIYUE_MELODY[step];
+    if (note > 0) {
+      const hz = midiHz(note);
+      const dur = beatStep % 4 === 0 ? 0.95 : 0.56;
+      if (inChorus) {
+        this._playErhuLead(hz, this.lastLiyueNoteHz, time, dur * 1.08, 0.088);
+        this._playDiziFlute(hz, time, dur, 0.056);
+      } else {
+        this._playDiziFlute(hz, time, dur, 0.105);
+      }
+      this.lastLiyueNoteHz = hz;
+    }
+
+    // Gentle festival drum & woodblock pulse entering during the Xiao Lantern chorus
+    if (inChorus && bar < 15) {
+      if (beatStep === 0 || beatStep === 4) {
+        this._playFestiveKick(time, 0.082);
+      }
+      if (beatStep === 2 || beatStep === 6) {
+        this._playWoodblock(time, beatStep === 6, 0.036);
+      }
+    }
+  }
+
   private _playPluck(freq: number, time: number, dur: number, peak = 0.14): void {
     const ctx = this.ctx!;
-    // Warm guzheng/pipa plucked string: triangle fundamental + bright sine octave harmonic
     const o1 = ctx.createOscillator();
     const o2 = ctx.createOscillator();
     const g = ctx.createGain();
@@ -519,7 +918,7 @@ export class SoundEngine {
     o2.stop(time + dur + 0.03);
   }
 
-  private _playWoodblock(time: number, accent = false): void {
+  private _playWoodblock(time: number, accent = false, vol = 0.042): void {
     const ctx = this.ctx!;
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
@@ -527,7 +926,7 @@ export class SoundEngine {
     osc.frequency.setValueAtTime(accent ? 980 : 760, time);
     osc.frequency.exponentialRampToValueAtTime(accent ? 640 : 520, time + 0.045);
     g.gain.setValueAtTime(0.0005, time);
-    g.gain.linearRampToValueAtTime(accent ? 0.075 : 0.042, time + 0.004);
+    g.gain.linearRampToValueAtTime(accent ? vol * 1.5 : vol, time + 0.004);
     g.gain.exponentialRampToValueAtTime(0.0005, time + 0.055);
     osc.connect(g);
     g.connect(this.bgmBus!);
@@ -535,14 +934,14 @@ export class SoundEngine {
     osc.stop(time + 0.065);
   }
 
-  private _playFestiveKick(time: number): void {
+  private _playFestiveKick(time: number, vol = 0.11): void {
     const ctx = this.ctx!;
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = 'sine';
     osc.frequency.setValueAtTime(118, time);
     osc.frequency.exponentialRampToValueAtTime(48, time + 0.14);
-    g.gain.setValueAtTime(0.11, time);
+    g.gain.setValueAtTime(vol, time);
     g.gain.exponentialRampToValueAtTime(0.0006, time + 0.18);
     osc.connect(g);
     g.connect(this.bgmBus!);
@@ -555,9 +954,8 @@ export class SoundEngine {
     if (note > 0) {
       const strong = step % 4 === 0;
       this._playPluck(midiHz(note), time, strong ? 0.56 : 0.36, strong ? 0.15 : 0.115);
-      // Light sparkling celesta harmony on bar openings
       if (step % 8 === 0) {
-        this._playTone(midiHz(note + 12), time, 0.9, 0.032, 'sine', this.bgmBus!);
+        this._playTone(midiHz(note + 12), time, 0.9, 0.032, 'sine', this.bgmBus!, this.bgmReverbSend || undefined);
       }
     }
 
@@ -566,7 +964,6 @@ export class SoundEngine {
       this._playTone(midiHz(bass), time, 0.52, 0.085, 'triangle', this.bgmBus!);
     }
 
-    // Gentle festive drum & woodblock groove
     if (step % 8 === 0 || step % 8 === 4) {
       this._playFestiveKick(time);
     }
@@ -580,19 +977,18 @@ export class SoundEngine {
     const beatInBar = step % 3;
     const chord = GOLDEN_CHORDS[bar];
 
-    // Classic warm 3/4 waltz accompaniment
     if (beatInBar === 0) {
       this._playTone(midiHz(chord[0] - 12), time, 1.35, 0.095, 'triangle', this.bgmBus!);
     } else {
       chord.slice(1).forEach((m, i) => {
-        this._playTone(midiHz(m), time + i * 0.012, 0.55, 0.042, 'sine', this.bgmBus!);
+        this._playTone(midiHz(m), time + i * 0.012, 0.55, 0.042, 'sine', this.bgmBus!, this.bgmReverbSend || undefined);
       });
     }
 
     const mel = GOLDEN_MELODY[step];
     if (mel > 0) {
       this._playPluck(midiHz(mel), time, 1.05, 0.12);
-      this._playTone(midiHz(mel + 12), time, 0.72, 0.025, 'sine', this.bgmBus!);
+      this._playTone(midiHz(mel + 12), time, 0.72, 0.025, 'sine', this.bgmBus!, this.bgmReverbSend || undefined);
     }
   }
 
@@ -601,6 +997,7 @@ export class SoundEngine {
       clearInterval(this.bgmTimer);
       this.bgmTimer = null;
     }
+    this._teardownCustomAudio();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;

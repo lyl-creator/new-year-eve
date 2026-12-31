@@ -17,7 +17,7 @@ export function PopPanel({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          'z-50 rounded-xl border border-white/10 bg-zinc-950/95 p-3 text-zinc-100 shadow-2xl backdrop-blur-md focus:outline-none',
+          'z-50 rounded-md border border-[#D8CBB3] bg-[#FAF5EB] p-3 text-[#231E26] shadow-[0_16px_42px_rgba(4,8,20,0.48)] focus:outline-none',
           className
         )}
         {...props}

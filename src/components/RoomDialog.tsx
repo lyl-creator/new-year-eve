@@ -49,31 +49,28 @@ export function RoomDialog({
   return (
     <ModalRoot open={open} onOpenChange={onOpenChange}>
       <ModalPanel className="max-w-md">
-        <ModalHead
-          title="联机广场与房间"
-          description="直连公共实时节点，无需登录即可与好友同屏放烟花。"
-        />
+        <ModalHead title="联机广场与房间" />
 
-        <div className="mb-4 rounded-lg border border-white/10 bg-zinc-900/65 p-3.5 text-xs">
-          <div className="mb-1 flex items-center gap-2 font-medium text-zinc-100">
+        <div className="mb-4 border-b border-[#E4D9C5] pb-3.5 text-xs">
+          <div className="mb-1 flex items-center gap-2 font-medium text-[#231E26]">
             <Radio
               className={
                 syncStatus === 'live'
-                  ? 'h-3.5 w-3.5 text-emerald-400'
+                  ? 'h-3.5 w-3.5 text-emerald-600'
                   : syncStatus === 'connecting'
-                    ? 'h-3.5 w-3.5 text-amber-400'
-                    : 'h-3.5 w-3.5 text-zinc-500'
+                    ? 'h-3.5 w-3.5 text-amber-600'
+                    : 'h-3.5 w-3.5 text-[#9E938B]'
               }
             />
             <span>{statusLabel}</span>
           </div>
-          <p className="leading-relaxed text-zinc-400">
-            当前房间「{roomId}」在线 {onlineCount} 人。发出的烟花、霄灯和气泡会同步给同一房间所有人。
+          <p className="leading-relaxed text-[#6F655E]">
+            当前房间「{roomId}」在线 {onlineCount} 人，烟花、霄灯与气泡会实时同步。
           </p>
         </div>
 
-        <div className="mb-3 flex flex-col gap-1.5">
-          <label htmlFor="room-id-input" className="text-xs font-medium text-zinc-300">
+        <div className="mb-3.5 flex flex-col gap-1.5">
+          <label htmlFor="room-id-input" className="text-xs font-medium text-[#3A3230]">
             房间暗号（字母 / 数字 / 下划线）
           </label>
           <div className="flex gap-2">
@@ -101,7 +98,7 @@ export function RoomDialog({
           </Button>
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/8 pt-3.5 text-xs text-zinc-300">
+        <div className="flex items-center justify-between border-t border-[#E4D9C5] pt-3.5 text-xs text-[#3A3230]">
           <span>人数较少时显示节日氛围同伴</span>
           <ToggleSwitch checked={companionsEnabled} onCheckedChange={onToggleCompanions} />
         </div>

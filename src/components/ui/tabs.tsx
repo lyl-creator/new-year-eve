@@ -9,7 +9,7 @@ export function TabTrack({ className, ...props }: React.ComponentPropsWithoutRef
   return (
     <RadixTabs.List
       className={cn(
-        'inline-flex h-9 items-center gap-1 rounded-lg border border-white/8 bg-zinc-900/90 p-1 text-zinc-400',
+        'inline-flex items-center gap-1 border-b border-[#E2D6C0]',
         className
       )}
       {...props}
@@ -21,7 +21,7 @@ export function TabItem({ className, ...props }: React.ComponentPropsWithoutRef<
   return (
     <RadixTabs.Trigger
       className={cn(
-        'inline-flex h-7 cursor-pointer items-center justify-center rounded-md px-3.5 text-xs font-medium transition-colors hover:text-zinc-200 focus-visible:outline-none data-[state=active]:bg-zinc-800 data-[state=active]:text-[#F5EFE2] data-[state=active]:shadow-sm',
+        'relative -mb-px inline-flex h-9 cursor-pointer items-center justify-center border-b-2 border-transparent px-3 text-xs font-medium text-[#7A6F68] transition-colors hover:text-[#231E26] focus-visible:outline-none data-[state=active]:border-[#D4433A] data-[state=active]:font-semibold data-[state=active]:text-[#231E26]',
         className
       )}
       {...props}

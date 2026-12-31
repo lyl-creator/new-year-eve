@@ -62,49 +62,48 @@ export function ProfileDialog({
       <ModalPanel className="max-h-[92dvh] max-w-4xl p-4 sm:p-6">
         <ModalHead
           title="选择你的跨年角色"
-          description="共 36 款 20×24 拼像素小人（每款游戏 12 位），选定后出现在湖畔长廊同屏跨年。"
+          description="36 位像素角色 · 点击切换，在广场可自由拖动站位"
         />
 
-        {/* Mobile-first compact preview strip (shown only below md) */}
-        <div className="mb-3 flex items-center gap-3 rounded-xl border border-white/8 bg-zinc-900/65 p-2.5 md:hidden">
-          <div
-            className="relative flex h-16 w-14 shrink-0 items-end justify-center rounded-lg border border-white/10 pb-1"
-            style={{ backgroundColor: active.studioTint }}
-          >
+        {/* Mobile compact preview strip (below md) */}
+        <div className="mb-3 flex items-center gap-3 border-b border-[#E2D6C0] pb-3 md:hidden">
+          <div className="parchment-swatch relative flex h-[72px] w-16 shrink-0 items-end justify-center rounded-md border border-[#D9BE91] pb-1">
             <img
-              src={getChibiDataUrl(active.id, 3)}
+              src={getChibiDataUrl(active.id, 2)}
               alt={active.name}
-              className="pixelated h-14 w-auto object-contain"
+              className="pixelated relative h-16 w-auto object-contain"
             />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold text-zinc-50">{active.name}</span>
+              <span className="truncate font-serif text-base font-semibold text-[#231E26]">
+                {active.name}
+              </span>
               <Tag tone="brass" className="px-1.5 py-0 text-[10px]">
                 {active.title}
               </Tag>
             </div>
-            <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-zinc-400">
+            <p className="mt-1 line-clamp-2 text-[11px] leading-snug text-[#6F655E]">
               “{active.greeting}”
             </p>
           </div>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-[1.4fr_0.95fr] md:gap-5">
-          {/* Left: Game tabs + 12-character 20x24 full-body chibi roster */}
+        <div className="grid gap-4 md:grid-cols-[1.4fr_0.95fr] md:gap-6">
+          {/* Left: Editorial underline tabs + 4-col parchment-framed roster */}
           <TabRoot value={gameTab} onValueChange={(v) => setGameTab(v as GameId)}>
-            <TabTrack className="mb-2.5 grid w-full grid-cols-3">
+            <TabTrack className="mb-3 flex w-full">
               {GAMES.map((g) => (
-                <TabItem key={g.id} value={g.id} className="gap-1">
+                <TabItem key={g.id} value={g.id} className="flex-1 gap-1.5">
                   <span>{g.short}</span>
-                  <span className="text-[10px] text-zinc-500">12</span>
+                  <span className="text-[10px] text-[#9E938B]">12</span>
                 </TabItem>
               ))}
             </TabTrack>
 
             {GAMES.map((g) => (
               <TabPanel key={g.id} value={g.id} className="focus:outline-none">
-                <div className="dark-scroll grid max-h-[34dvh] grid-cols-4 gap-1.5 overflow-y-auto pr-0.5 md:max-h-[420px] md:gap-2">
+                <div className="paper-scroll grid max-h-[41dvh] grid-cols-4 gap-1.5 overflow-y-auto pr-1 md:max-h-[416px] md:gap-2">
                   {AVATARS.filter((a) => a.game === g.id).map((a) => {
                     const selected = a.id === draftAvatarId;
                     return (
@@ -112,23 +111,22 @@ export function ProfileDialog({
                         key={a.id}
                         type="button"
                         onClick={() => handleSelectAvatar(a.id)}
-                        className={`group flex cursor-pointer flex-col items-center rounded-lg border px-1 pb-1.5 pt-2 transition sm:px-1.5 sm:pb-2 sm:pt-2.5 ${
+                        className={`group flex cursor-pointer flex-col items-center rounded-md border p-1 transition sm:p-1.5 ${
                           selected
-                            ? 'border-[#F5EFE2] bg-zinc-800/90'
-                            : 'border-white/8 bg-zinc-900/55 hover:border-white/22 hover:bg-zinc-900/90'
+                            ? 'border-[#D4433A] bg-[#F5EBDC] ring-1 ring-[#D4433A]/35'
+                            : 'border-[#E0D4BF] bg-[#FFFDF8] hover:border-[#C6933E] hover:bg-[#F7EFE2]'
                         }`}
                       >
-                        <div className="relative flex h-12 w-full items-end justify-center sm:h-[66px]">
-                          <div className="absolute bottom-0.5 h-1.5 w-7 rounded-full bg-black/45" />
+                        <div className="parchment-swatch relative flex h-[56px] w-full items-end justify-center rounded border border-[#DEC79E] pb-0.5 sm:h-[76px] sm:pb-1">
                           <img
-                            src={getChibiDataUrl(a.id, 3)}
+                            src={getChibiDataUrl(a.id, 2)}
                             alt={a.name}
-                            className="pixelated relative h-12 w-auto object-contain transition-transform group-hover:-translate-y-0.5 sm:h-[62px]"
+                            className="pixelated relative h-12 w-auto object-contain transition-transform group-hover:-translate-y-0.5 sm:h-[68px]"
                           />
                         </div>
                         <span
-                          className={`mt-1 w-full truncate text-center text-[11px] font-medium ${
-                            selected ? 'text-[#F5EFE2]' : 'text-zinc-300'
+                          className={`mt-1 w-full truncate text-center text-[11px] font-medium sm:mt-1.5 ${
+                            selected ? 'text-[#B8322A]' : 'text-[#3A3230]'
                           }`}
                         >
                           {a.name}
@@ -141,18 +139,14 @@ export function ProfileDialog({
             ))}
           </TabRoot>
 
-          {/* Right: Desktop studio preview + shared Nickname & Wish form */}
-          <div className="flex flex-col gap-3 rounded-xl border border-white/8 bg-zinc-900/55 p-3.5 sm:p-4">
+          {/* Right: Open paper column with subtle vertical divider on desktop */}
+          <div className="flex flex-col gap-3 border-t border-[#E2D6C0] pt-3.5 md:border-l md:border-t-0 md:pl-6 md:pt-0">
             <div className="hidden items-center gap-3.5 md:flex">
-              <div
-                className="relative flex h-28 w-24 shrink-0 items-end justify-center rounded-lg border border-white/10 pb-2"
-                style={{ backgroundColor: active.studioTint }}
-              >
-                <div className="absolute bottom-2 h-2 w-12 rounded-full bg-black/45" />
+              <div className="parchment-swatch relative flex h-[118px] w-[104px] shrink-0 items-end justify-center rounded-md border border-[#D9BE91] pb-2">
                 <img
-                  src={getChibiDataUrl(active.id, 4)}
+                  src={getChibiDataUrl(active.id, 3)}
                   alt={active.name}
-                  className="pixelated animate-doll-bob relative h-[96px] w-auto object-contain"
+                  className="pixelated animate-doll-bob relative h-[98px] w-auto object-contain"
                 />
               </div>
 
@@ -160,20 +154,20 @@ export function ProfileDialog({
                 <Tag tone="brass" className="mb-1.5">
                   {active.gameLabel}
                 </Tag>
-                <h3 className="truncate text-xl font-semibold text-zinc-50">
+                <h3 className="truncate font-serif text-xl font-semibold text-[#231E26]">
                   {active.name}
                 </h3>
-                <p className="mt-0.5 text-xs text-zinc-400">{active.title}</p>
+                <p className="mt-0.5 text-xs text-[#6F655E]">{active.title}</p>
               </div>
             </div>
 
-            <p className="hidden rounded-lg bg-zinc-950/60 px-3 py-2 text-xs leading-relaxed text-zinc-300 md:block">
+            <p className="hidden border-l-2 border-[#D4433A]/55 pl-3 text-xs leading-relaxed text-[#5A514D] md:block">
               “{active.greeting}”
             </p>
 
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between">
-                <label htmlFor="nickname-input" className="text-xs font-medium text-zinc-300">
+                <label htmlFor="nickname-input" className="text-xs font-medium text-[#3A3230]">
                   昵称
                 </label>
                 <button
@@ -181,7 +175,7 @@ export function ProfileDialog({
                   onClick={() =>
                     setNickname(RANDOM_NICKNAMES[Math.floor(Math.random() * RANDOM_NICKNAMES.length)])
                   }
-                  className="flex cursor-pointer items-center gap-1 text-[11px] text-zinc-400 transition hover:text-[#F5EFE2]"
+                  className="flex cursor-pointer items-center gap-1 text-[11px] text-[#7A6F68] transition hover:text-[#D4433A]"
                 >
                   <Shuffle className="h-3 w-3" />
                   <span>随机</span>
@@ -197,7 +191,7 @@ export function ProfileDialog({
             </div>
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="profile-wish-input" className="text-xs font-medium text-zinc-300">
+              <label htmlFor="profile-wish-input" className="text-xs font-medium text-[#3A3230]">
                 2027 心愿签名
               </label>
               <FieldTextarea
@@ -206,8 +200,8 @@ export function ProfileDialog({
                 rows={2}
                 value={wish}
                 onChange={(e) => setWish(e.target.value)}
-                placeholder="写下一句跨年寄语（点击你的小人时展示）"
-                className="min-h-[52px] md:min-h-[68px]"
+                placeholder="写下一句跨年寄语（点击小人时展示）"
+                className="min-h-[54px] md:min-h-[72px]"
               />
             </div>
 
@@ -217,7 +211,7 @@ export function ProfileDialog({
               variant="primary"
               size="lg"
               onClick={handleSave}
-              className="mt-0.5 w-full font-semibold"
+              className="mt-1 w-full font-semibold"
             >
               {hasSavedProfile ? '保存并回到广场' : '进入跨年广场'}
             </Button>

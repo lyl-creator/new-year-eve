@@ -310,31 +310,52 @@ export function generatePostcardDataUrl(opts: {
   ctx.fillStyle = '#F5EFE2';
   ctx.fillText('跨年星火纪念明信片', 64, 100);
 
-  // Studio card framing the full-body 20x24 pixel chibi doll
+  // Warm striped parchment card framing the full-body 28x32 pixel chibi doll
   const avatar = getAvatarById(opts.profile.avatarId);
-  const dollCanvas = renderChibiSpriteCanvas(avatar.id, 7); // 140x168 crisp sprite
+  const dollCanvas = renderChibiSpriteCanvas(avatar.id, 5); // 140x160 crisp sprite
   const fx = 64;
   const fy = 204;
   const fw = 188;
   const fh = 224;
 
-  ctx.fillStyle = avatar.studioTint;
-  ctx.strokeStyle = 'rgba(245, 239, 226, 0.24)';
-  ctx.lineWidth = 1.5;
+  ctx.save();
   ctx.beginPath();
-  ctx.roundRect(fx, fy, fw, fh, 12);
-  ctx.fill();
+  ctx.roundRect(fx, fy, fw, fh, 10);
+  ctx.clip();
+  ctx.fillStyle = '#FBF0D9';
+  ctx.fillRect(fx, fy, fw, fh);
+  ctx.fillStyle = '#F3E3C2';
+  for (let sy = fy; sy < fy + fh; sy += 6) {
+    ctx.fillRect(fx, sy + 3, fw, 3);
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = '#D9BE91';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(fx, fy, fw, fh, 10);
   ctx.stroke();
 
-  // Soft studio ground shadow under doll
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+  // Subtle golden corner ticks matching the reference cards
+  ctx.fillStyle = '#DFB170';
+  ctx.fillRect(fx + 6, fy + 6, 8, 3);
+  ctx.fillRect(fx + 6, fy + 6, 3, 8);
+  ctx.fillRect(fx + fw - 14, fy + 6, 8, 3);
+  ctx.fillRect(fx + fw - 9, fy + 6, 3, 8);
+  ctx.fillRect(fx + 6, fy + fh - 9, 8, 3);
+  ctx.fillRect(fx + 6, fy + fh - 14, 3, 8);
+  ctx.fillRect(fx + fw - 14, fy + fh - 9, 8, 3);
+  ctx.fillRect(fx + fw - 9, fy + fh - 14, 3, 8);
+
+  // Soft studio ground shadow under boots
+  ctx.fillStyle = 'rgba(130, 96, 52, 0.22)';
   ctx.beginPath();
-  ctx.ellipse(fx + fw / 2, fy + fh - 26, 40, 8, 0, 0, Math.PI * 2);
+  ctx.ellipse(fx + fw / 2, fy + fh - 30, 42, 7, 0, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(dollCanvas, fx + Math.round((fw - 140) / 2), fy + 26, 140, 168);
+  ctx.drawImage(dollCanvas, fx + Math.round((fw - 140) / 2), fy + 32, 140, 160);
   ctx.restore();
 
   // Profile & Wish text beside studio card

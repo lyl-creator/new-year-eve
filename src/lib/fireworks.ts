@@ -1,7 +1,12 @@
 // 60fps Canvas 2D night sky with true destination-out crescent moon, pixel-harmonized skyline,
-// lake reflections, floating lanterns, 7 firework styles (incl. 2027 matrix), and 20x24 chibi promenade.
+// lake reflections, floating lanterns, 7 firework styles (incl. 2027 matrix), and draggable 32x40 chibi promenade.
 
-import { getAvatarById, renderAvatarPortraitCanvas, renderChibiSpriteCanvas } from './avatars';
+import {
+  getAvatarById,
+  renderAvatarPortraitCanvas,
+  renderChibiSpriteCanvas,
+  type SpritePose,
+} from './avatars';
 import type { SoundEngine } from './audio';
 import type { PeerState } from './realtime';
 
@@ -175,6 +180,8 @@ export class FestivalStage {
   private chibiCache = new Map<string, HTMLCanvasElement>();
   private miniAvatarCache = new Map<string, HTMLCanvasElement>();
   private ambientCounter = 0;
+  private draggingId: string | null = null;
+  private dragLift = 0;
 
   private rafId: number | null = null;
   private lastTime = performance.now();
@@ -328,11 +335,12 @@ export class FestivalStage {
     this.skyline = buildings;
   }
 
-  private _getChibi(avatarId: string): HTMLCanvasElement {
-    let cached = this.chibiCache.get(avatarId);
+  private _getChibi(avatarId: string, pose: SpritePose = 'idle'): HTMLCanvasElement {
+    const key = `${avatarId}:${pose}`;
+    let cached = this.chibiCache.get(key);
     if (!cached) {
-      cached = renderChibiSpriteCanvas(avatarId, 3); // 60x72 crisp full-body pixel doll
-      this.chibiCache.set(avatarId, cached);
+      cached = renderChibiSpriteCanvas(avatarId, 2, pose); // 64x80 crisp outline-free pixel doll
+      this.chibiCache.set(key, cached);
     }
     return cached;
   }
@@ -358,6 +366,37 @@ export class FestivalStage {
         phase: prev ? prev.phase : Math.random() * Math.PI * 2,
       };
     });
+  }
+
+  setDraggingCharacter(id: string | null, normX?: number, liftPx = 16): void {
+    if (id === null) {
+      if (this.draggingId) {
+        const dropped = this.characters.find((c) => c.id === this.draggingId);
+        if (dropped) {
+          dropped.jumpOffset = -Math.max(4, Math.min(18, this.dragLift));
+          dropped.jumpVel = -50;
+        }
+      }
+      this.draggingId = null;
+      this.dragLift = 0;
+      return;
+    }
+    this.draggingId = id;
+    this.dragLift = liftPx;
+    if (typeof normX === 'number') {
+      const clamped = Math.max(0.06, Math.min(0.94, normX));
+      const target = this.characters.find((c) => c.id === id);
+      if (target) {
+        target.x = clamped;
+        target.displayX = clamped;
+      }
+    }
+  }
+
+  getCharacterScreenX(id: string): number | null {
+    const target = this.characters.find((c) => c.id === id);
+    if (!target) return null;
+    return Math.max(26, Math.min(this.width - 26, target.displayX * this.width));
   }
 
   showBubble(characterId: string, text: string, durationMs = 5200): void {
@@ -840,6 +879,10 @@ export class FestivalStage {
     }
 
     for (const c of this.characters) {
+      if (c.id === this.draggingId) {
+        c.displayX = c.x;
+        continue;
+      }
       c.displayX += (c.x - c.displayX) * Math.min(1, dt * 6.5);
       if (c.jumpOffset < 0 || c.jumpVel !== 0) {
         c.jumpOffset += c.jumpVel * dt;
@@ -1202,35 +1245,60 @@ export class FestivalStage {
     }
     ctx.restore();
 
-    // 20x24 full-body "拼像素小人" standing along the waterfront with soft elliptical ground shadows
+    // 28x32 reference-matched big-head fluffy chibi dolls along waterfront deck
     this.hitBoxes = [];
     const sorted = [...this.characters].sort((a, b) => {
+      if (a.id === this.draggingId) return 1;
+      if (b.id === this.draggingId) return -1;
       if (a.isSelf) return 1;
       if (b.isSelf) return -1;
       return (a.isNpc ? 0 : 1) - (b.isNpc ? 0 : 1);
     });
 
     const isNarrow = w < 520;
-    const drawW = isNarrow ? 44 : 60; // 20x24 ratio preserved cleanly
-    const drawH = isNarrow ? 53 : 72;
+    const drawW = isNarrow ? 44 : 56; // 28x32 ratio preserved cleanly
+    const drawH = isNarrow ? 50 : 64;
     const placedBubbles: { x: number; y: number; w: number; h: number }[] = [];
     const placedTags: { x1: number; x2: number; row: number }[] = [];
 
     for (const c of sorted) {
-      const sprite = this._getChibi(c.avatarId);
-      const cx = Math.max(26, Math.min(w - 26, c.displayX * w));
-      const bob = Math.sin(this.elapsed * 2.5 + c.phase) * 1.4;
-      const drawX = Math.round(cx - drawW / 2);
-      const drawY = Math.round(promenadeY - drawH + 8 + c.jumpOffset + bob);
+      const isDragging = c.id === this.draggingId;
+      let pose: SpritePose = 'idle';
+      if (isDragging) {
+        // Playful dangling foot-kick while lifted
+        pose = Math.floor(this.elapsed * 9 + c.phase) % 2 === 0 ? 'walkL' : 'walkR';
+      } else if (c.jumpOffset < -4) {
+        pose = 'cheer';
+      } else if (Math.abs(c.x - c.displayX) > 0.0025) {
+        pose = Math.floor(this.elapsed * 6.5 + c.phase) % 2 === 0 ? 'walkL' : 'walkR';
+      } else {
+        const blinkCycle = (this.elapsed + c.phase * 1.9) % 4.6;
+        pose = blinkCycle > 4.44 ? 'blink' : 'idle';
+      }
 
-      // Soft ambient ground shadow underneath boots (scales slightly when jumping)
-      const shadowScale = Math.max(0.55, 1 + c.jumpOffset / 120);
+      const sprite = this._getChibi(c.avatarId, pose);
+      const cx = Math.max(26, Math.min(w - 26, c.displayX * w));
+      const bob = isDragging ? 0 : Math.sin(this.elapsed * 2.5 + c.phase) * 1.3;
+      const lift = isDragging ? this.dragLift : 0;
+      const drawX = Math.round(cx - drawW / 2);
+      const drawY = Math.round(promenadeY - drawH + 8 + c.jumpOffset + bob - lift);
+
+      // Soft ambient ground shadow underneath boots (+ golden drop-target ring when dragging)
+      const shadowScale = isDragging ? 0.68 : Math.max(0.55, 1 + c.jumpOffset / 120);
       ctx.save();
       ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
       ctx.beginPath();
       ctx.ellipse(cx, promenadeY + 5, (isNarrow ? 13 : 17) * shadowScale, 4 * shadowScale, 0, 0, Math.PI * 2);
       ctx.fill();
-      if (c.isSelf) {
+      if (isDragging) {
+        ctx.strokeStyle = 'rgba(242, 206, 132, 0.78)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.ellipse(cx, promenadeY + 5, isNarrow ? 18 : 23, 6, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else if (c.isSelf) {
         const selfRing = ctx.createRadialGradient(cx, promenadeY + 4, 2, cx, promenadeY + 4, isNarrow ? 20 : 26);
         selfRing.addColorStop(0, 'rgba(217, 167, 86, 0.34)');
         selfRing.addColorStop(1, 'rgba(217, 167, 86, 0)');
@@ -1267,21 +1335,21 @@ export class FestivalStage {
       placedTags.push({ x1, x2, row });
       const ty = promenadeY + 14 + row * 17;
 
-      ctx.fillStyle = c.isSelf ? 'rgba(245, 239, 226, 0.16)' : 'rgba(9, 9, 11, 0.68)';
-      ctx.strokeStyle = c.isSelf ? 'rgba(217, 167, 86, 0.55)' : 'rgba(255, 255, 255, 0.08)';
+      ctx.fillStyle = c.isSelf ? 'rgba(212, 67, 58, 0.85)' : 'rgba(15, 23, 43, 0.78)';
+      ctx.strokeStyle = c.isSelf ? 'rgba(255, 238, 198, 0.72)' : 'rgba(234, 219, 191, 0.2)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.roundRect(x1, ty - 7.5, boxW, 15, 4);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = c.isSelf ? '#F5EFE2' : c.isNpc ? 'rgba(245, 239, 226, 0.72)' : '#E4E4E7';
+      ctx.fillStyle = c.isSelf ? '#FFFDF8' : c.isNpc ? 'rgba(245, 239, 226, 0.78)' : '#FAF3E3';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(label, tx, ty + 0.5);
       ctx.restore();
 
-      // Anti-overlap speech bubble above doll
+      // Anti-overlap warm paper speech bubble above doll
       const bubble = this.bubbles.get(c.id);
       if (bubble && now < bubble.until) {
         const rem = (bubble.until - now) / 1000;
@@ -1303,11 +1371,11 @@ export class FestivalStage {
         }
         placedBubbles.push({ x: bx, y: by, w: bw, h: bh });
 
-        ctx.fillStyle = 'rgba(12, 13, 18, 0.9)';
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.fillStyle = 'rgba(250, 245, 235, 0.96)';
+        ctx.strokeStyle = 'rgba(216, 203, 179, 0.95)';
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.roundRect(bx, by, bw, bh, 8);
+        ctx.roundRect(bx, by, bw, bh, 6);
         ctx.fill();
         ctx.stroke();
 
@@ -1316,11 +1384,11 @@ export class FestivalStage {
           ctx.moveTo(cx - 5, by + bh);
           ctx.lineTo(cx, by + bh + 5);
           ctx.lineTo(cx + 5, by + bh);
-          ctx.fillStyle = 'rgba(12, 13, 18, 0.9)';
+          ctx.fillStyle = 'rgba(250, 245, 235, 0.96)';
           ctx.fill();
         }
 
-        ctx.fillStyle = '#F5EFE2';
+        ctx.fillStyle = '#231E26';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(bubble.text, bx + bw / 2, by + bh / 2 + 0.5, bw - 14);

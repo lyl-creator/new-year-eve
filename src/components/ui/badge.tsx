@@ -9,10 +9,10 @@ export function Tag({
   return (
     <span
       className={cn(
-        'inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-medium tracking-wide',
-        tone === 'neutral' && 'border border-white/10 bg-zinc-900 text-zinc-300',
-        tone === 'brass' && 'border border-[#D9A756]/30 bg-[#D9A756]/12 text-[#E8C483]',
-        tone === 'vermilion' && 'bg-[#D8493D] text-[#FAF3E3]',
+        'inline-flex items-center rounded-sm px-2 py-0.5 text-[11px] font-medium tracking-wide',
+        tone === 'neutral' && 'border border-[#DDD0B8] bg-[#F2EADB] text-[#5B524C]',
+        tone === 'brass' && 'border border-[#C6933E]/40 bg-[#C6933E]/12 text-[#8F6520]',
+        tone === 'vermilion' && 'bg-[#D4433A] text-[#FFFDF8]',
         className
       )}
       {...props}
